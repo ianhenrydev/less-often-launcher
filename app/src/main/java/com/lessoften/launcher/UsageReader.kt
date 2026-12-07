@@ -134,6 +134,7 @@ internal class UsageReader(private val context: Context) {
                             timeline.add(Timed(event.timeStamp, null, event.packageName, event.className, event.eventType == UsageEvents.Event.ACTIVITY_PAUSED))
                     }
                 }
+                if (!historical) runCatching { (context.applicationContext as LessOftenApp).gateCoverage.flush() }
                 val coverage = runCatching { JSONArray(context.getSharedPreferences("gate_coverage", Context.MODE_PRIVATE).getString("intervals", "[]")) }.getOrElse { JSONArray() }
                 var covered = cursor?.optBoolean("covered") == true
                 for (i in 0 until coverage.length()) {
@@ -177,12 +178,13 @@ internal class UsageReader(private val context: Context) {
                                 val classification = when {
                                     item.pkg == context.packageName -> 0
                                     configured != null -> if (configured.bucket == Bucket.Restricted) 1 else 0
-                                    app.catalog.isLaunchable(item.pkg) -> 1
+                                    app.catalog.isLaunchable(item.pkg) -> if (app.policy.bucket(item.pkg) == Bucket.Restricted) 1 else 0
                                     else -> -1
                                 }
                                 classifications.put(item.pkg, classification)
                             }
-                            val classification = when (val saved = classifications.opt(item.pkg)) {
+                            val classification = if (EmbeddedBrowser.isCustomTab(item.pkg, item.instance)) 0
+                            else when (val saved = classifications.opt(item.pkg)) {
                                 is Boolean -> if (saved) 1 else if (item.pkg == context.packageName || app.policy.configured(item.pkg) != null) 0 else -1
                                 is Number -> saved.toInt()
                                 else -> -1

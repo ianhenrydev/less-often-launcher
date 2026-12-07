@@ -1,6 +1,6 @@
 # Preparing a public release
 
-The repository license covers project code and documentation. Original quote texts retain their CC0 dedication described in [quotes.md](quotes.md). Gradle, AndroidX and other third-party components retain their own licenses; MIT does not relicense those dependencies.
+The repository license covers project code and documentation. Bundled quotes come from public-domain texts and translations listed in [quotes.md](quotes.md). Gradle, AndroidX and other third-party components retain their own licenses; MIT does not relicense those dependencies.
 
 Before changing repository visibility or publishing a source snapshot:
 

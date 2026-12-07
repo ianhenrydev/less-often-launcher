@@ -33,15 +33,22 @@ class GateService : AccessibilityService() {
     private data class Window(val type: Int, val pkg: String?, val layer: Int, val focused: Boolean, val active: Boolean)
     private val deadline = Runnable { reconcile() }
     private val colorDeadline = Runnable { reconcile() }
+    /** Safety-net poll for missed window events. It runs only while the device is interactive and unlocked;
+     *  screen-on and unlock broadcasts restart it, so nothing ticks while the screen is off or on the lock screen. */
     private val poll = object : Runnable {
-        override fun run() { reconcile(); handler.postDelayed(this, 500) }
+        override fun run() {
+            reconcile()
+            if (current === this@GateService && deviceAvailable) handler.postDelayed(this, 500)
+        }
     }
+    private fun startPolling() { handler.removeCallbacks(poll); handler.post(poll) }
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                handler.removeCallbacks(poll); deviceAvailable = false
                 cancel(); observed = null; displayContinuity.reset(); handler.removeCallbacks(colorDeadline); restore()
             }
-            else handler.post { reconcile() }
+            else startPolling()
         }
     }
     private val colorObserver = object : ContentObserver(handler) {
@@ -56,9 +63,24 @@ class GateService : AccessibilityService() {
             addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT)
         }, RECEIVER_NOT_EXPORTED)
         DisplayJournal.transform.keys.forEach { contentResolver.registerContentObserver(Settings.Secure.getUriFor(it), false, colorObserver) }
-        handler.post(poll)
+        startPolling()
     }
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) { reconcile() }
+    /** Last real activity class seen per package; reset on reconnect, so an unknown activity fails closed. */
+    private val activityByPackage = mutableMapOf<String, String>()
+    private val activityClassCache = mutableMapOf<ComponentName, Boolean>()
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val pkg = event.packageName?.toString(); val cls = event.className?.toString()
+            // Dialogs and popups also report window state changes; only activities change the browser context.
+            if (pkg != null && cls != null && isActivity(ComponentName(pkg, cls))) activityByPackage[pkg] = cls
+        }
+        val wasAvailable = deviceAvailable
+        reconcile()
+        if (!wasAvailable && deviceAvailable) startPolling()
+    }
+    private fun isActivity(component: ComponentName) = activityClassCache.getOrPut(component) {
+        runCatching { packageManager.getActivityInfo(component, 0) }.isSuccess
+    }
     private fun snapshot(): List<Window> = windows.map { window ->
         // Read only the root's package metadata. Never traverse nodes or request screen text.
         val root = window.root
@@ -68,6 +90,7 @@ class GateService : AccessibilityService() {
     }
     private fun isRestricted(pkg: String): Boolean = pkg != packageName &&
         state.policy.bucket(pkg) == Bucket.Restricted &&
+        !EmbeddedBrowser.isCustomTab(pkg, activityByPackage[pkg]) &&
         (state.policy.configured(pkg) != null || state.catalog.isLaunchable(pkg))
 
     private fun readForeground(): String? {
@@ -165,8 +188,7 @@ class GateService : AccessibilityService() {
         if (attempt != null) return
         val quote = state.quotes.next() // Persist selection even if attachment fails or is canceled.
         val label = target.entry?.label ?: state.catalog.entries.firstOrNull { it.packageName == target.pkg }?.label ?: target.pkg
-        val sessionCount = runCatching { if (state.sessions.countReliableToday()) state.sessions.openedToday(target.pkg) else null }.getOrNull()
-        val view = GateView(this, label, quote, sessionCount, { input -> complete(input) }, { goHome() })
+        val view = GateView(this, label, quote, { input -> complete(input) }, { goHome() })
         val iconEntry = target.entry ?: state.catalog.entries.firstOrNull { it.packageName == target.pkg }
         if (iconEntry != null) iconLoader.execute {
             val icon = state.catalog.icon(iconEntry, true)
@@ -199,7 +221,7 @@ class GateService : AccessibilityService() {
         try {
             val pkg = readForeground()
             if (interrupted || pkg != (if (target.entry != null) packageName else target.pkg)) { cancel(); return }
-            if (!Quotes.matches(input, view.quote)) { view.showError("Match the words and punctuation. Capitalization and extra spaces do not matter."); return }
+            if (!Quotes.matches(input, view.quote)) { view.showError("Check the words. Punctuation, capitalization and extra spaces do not matter."); return }
             state.sessions.grant(target.pkg) // Durable commit precedes overlay removal and target launch.
             cancel()
             if (target.entry != null) state.catalog.launch(target.entry)
@@ -237,6 +259,7 @@ class GateService : AccessibilityService() {
     private fun shutdown() {
         if (current !== this) return
         current = null; handler.removeCallbacksAndMessages(null); cancel(); restore()
+        runCatching { state.gateCoverage.stop() }
         runCatching { unregisterReceiver(screenReceiver) }
         contentResolver.unregisterContentObserver(colorObserver)
     }

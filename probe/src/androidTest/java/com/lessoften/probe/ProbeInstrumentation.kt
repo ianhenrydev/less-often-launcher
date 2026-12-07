@@ -201,19 +201,20 @@ class ProbeInstrumentation : Instrumentation() {
         check(isGate() && quote() == original) { "IME closing canceled the attempt" }
         tap(nodes(launcher).first { it.className?.toString()?.endsWith("EditText") == true })
         waitUntil("IME did not reopen") { keyboard() }
-        val wrong = original.removeSuffix(".")
+        val wrong = original.substringBeforeLast(' ')
         typeQuote(wrong)
         check(nodes(launcher).first { it.text?.toString() == "Open for 10 minutes" }.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-        check(isGate()) { "Incorrect punctuation unexpectedly granted access" }
+        check(isGate()) { "Missing word unexpectedly granted access" }
         repeat(wrong.length) { key(KeyEvent.KEYCODE_DEL) }
-        val varied = "  " + original.uppercase(java.util.Locale.ROOT).replace(" ", "  ") + "  "
+        val varied = "  " + original.uppercase(java.util.Locale.ROOT).filterNot { it == '\'' }
+            .map { if (it.isLetterOrDigit()) it else ' ' }.joinToString("").replace(" ", "  ") + "  "
         typeQuote(varied)
         check(nodes(launcher).first { it.text?.toString() == "Open for 10 minutes" }.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-        waitUntil("Correct case/space variation was rejected") { !isGate() }
+        waitUntil("Correct case/space/punctuation variation was rejected") { !isGate() }
         waitUntil("Native notification destination was discarded") {
             nodes(probe).any { it.text?.toString() == "Destination: lessoften-test://notification/42" }
         }
-        report("PASS: native notification content destination gated and preserved; IME opens/closes without canceling; punctuation rejected; case/extra spaces accepted")
+        report("PASS: native notification content destination gated and preserved; IME opens/closes without canceling; missing word rejected; case/extra spaces/missing punctuation accepted")
         shell("am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $probe/.OtherEntry")
         waitUntil("Alias did not share package access") { nodes(probe).any { it.text?.toString() == "Destination: generic-home" } }
         check(!isGate())

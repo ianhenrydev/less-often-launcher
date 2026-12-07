@@ -47,7 +47,7 @@ class TypedQuoteInput(context: Context) : EditText(context) {
         }
     }
 }
-class GateView(context: Context, label: String, val quote: Quote, sessionsToday: Int?, complete: (String) -> Unit, cancel: () -> Unit) : ScrollView(context) {
+class GateView(context: Context, label: String, val quote: Quote, complete: (String) -> Unit, cancel: () -> Unit) : ScrollView(context) {
     val input = TypedQuoteInput(context)
     private val appIcon = ImageView(context)
     private val error: TextView
@@ -66,8 +66,6 @@ class GateView(context: Context, label: String, val quote: Quote, sessionsToday:
         header.addView(appIcon, LinearLayout.LayoutParams(36.dp, 36.dp).apply { marginEnd = 14.dp })
         header.addView(text(label, 26f), LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         column.addView(header)
-        column.addView(text("10-minute session", 13f).apply { setTextColor(Color.rgb(167, 175, 161)) })
-        if (sessionsToday != null) column.addView(text("$sessionsToday ${if (sessionsToday == 1) "session" else "sessions"} opened today", 13f).apply { setTextColor(Color.rgb(167, 175, 161)) })
         column.addView(text("Type this quote to open for 10 minutes.", 16f))
         column.addView(text(quote.text, 23f))
         column.addView(text(quote.attribution, 13f).apply { setTextColor(Color.rgb(167, 175, 161)) })

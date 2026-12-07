@@ -34,7 +34,7 @@ On macOS/Linux replace `.\gradlew.bat` with `./gradlew`. The APK appears at `app
 
 Edit `app/src/main/assets/app-buckets.json` before building if desired. Preserve the schema and valid JSON; place a package in one group only. The six Home tools and their order reflect the current UI design. Look up installed package IDs with `adb shell pm list packages`; identifiers are case-sensitive. This output describes your phone, so review it before sharing.
 
-Secondary entries open directly. Restricted entries require a quote. Unknown launchable packages are Restricted by default, so apps unique to your phone may need moving to Secondary. Missing configured apps are harmless and listed in setup. Sessions apply to packages, including all their launcher aliases. There is no in-app policy editor; rebuild and install an update after edits. Run unit tests after changing policy and review any assertions tied to the original configuration.
+Secondary entries open directly. Restricted entries require a quote. Unknown launchable packages, including newly installed apps, are Secondary by default (set by `defaultBucket`); move distracting ones to Restricted. Missing configured apps are harmless and listed in setup. Sessions apply to packages, including all their launcher aliases. There is no in-app policy editor; rebuild and install an update after edits. Run unit tests after changing policy and review any assertions tied to the original configuration.
 
 ## 3. Record the display baseline and install
 

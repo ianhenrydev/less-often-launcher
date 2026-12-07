@@ -23,4 +23,4 @@ Device instrumentation requires separate APKs:
 
 The display mode requires the service disabled. Other modes include `launcher`, `smoke`, `ten-minute`, `notification`, `color-transitions`, `usage`, `history` and `segment`; inspect the acceptance guide and script prerequisites first. These tests drive a real Pixel 6a / API 37 and may disconnect the service. Keep a recovery baseline and avoid other phone use during a run. The test runner attempts reconnection after app-targeted instrumentation, but host termination or USB loss can prevent cleanup.
 
-Do not commit SDKs, local paths, signing keys, APKs, display baselines, diagnostic dumps or screenshots containing private data. Contributions are provided under the repository's MIT license; original bundled quotes retain their CC0 dedication. Third-party dependencies retain their own licenses.
+Do not commit SDKs, local paths, signing keys, APKs, display baselines, diagnostic dumps or screenshots containing private data. Contributions are provided under the repository's MIT license; bundled quotes must come from public-domain sources (see docs/quotes.md). Third-party dependencies retain their own licenses.

@@ -9,27 +9,44 @@ import java.time.ZoneId
 
 enum class Bucket { Primary, Secondary, Restricted }
 data class ConfiguredApp(val packageName: String, val name: String, val bucket: Bucket)
-class BucketPolicy(val entries: List<ConfiguredApp>, val durationMillis: Long = 600_000) {
+class BucketPolicy(val entries: List<ConfiguredApp>, val durationMillis: Long = 600_000, val defaultBucket: Bucket = Bucket.Secondary) {
     init {
         require(entries.map { it.packageName }.distinct().size == entries.size) { "Duplicate package assignment" }
         require(durationMillis == 600_000L) { "The approved access window is 600 seconds" }
     }
     private val byPackage = entries.associateBy { it.packageName }
-    fun bucket(packageName: String) = byPackage[packageName]?.bucket ?: Bucket.Restricted
+    fun bucket(packageName: String) = byPackage[packageName]?.bucket ?: defaultBucket
     fun configured(packageName: String) = byPackage[packageName]
     companion object {
         fun parse(text: String): BucketPolicy {
             val json = JSONObject(text.removePrefix("\uFEFF"))
             require(json.getInt("schemaVersion") == 1)
-            require(json.getString("defaultBucket") == "Restricted")
+            val defaultBucket = Bucket.valueOf(json.getString("defaultBucket"))
+            require(defaultBucket != Bucket.Primary) { "Unknown apps cannot default to Primary" }
             val entries = Bucket.entries.flatMap { bucket ->
                 val array = json.getJSONArray(bucket.name.lowercase(Locale.ROOT))
                 (0 until array.length()).map { i -> array.getJSONObject(i).let {
                     ConfiguredApp(it.getString("package"), it.getString("name"), bucket)
                 } }
             }
-            return BucketPolicy(entries, json.getLong("sessionDurationSeconds") * 1000)
+            return BucketPolicy(entries, json.getLong("sessionDurationSeconds") * 1000, defaultBucket)
         }
+    }
+}
+
+/**
+ * Browser activities that apps open for sign-in and similar flows (Custom Tabs). These belong to the calling
+ * app, so they are not gated even when the browser itself is Restricted. "Open in browser" switches to the
+ * browser's main activity, which is gated as usual. An unknown activity is treated as the browser itself.
+ */
+object EmbeddedBrowser {
+    private val customTabPrefixes = mapOf(
+        "com.android.chrome" to "org.chromium.chrome.browser.customtabs.",
+        "org.mozilla.firefox" to "org.mozilla.fenix.customtabs.",
+    )
+    fun isCustomTab(packageName: String, activityClass: String?): Boolean {
+        val prefix = customTabPrefixes[packageName] ?: return false
+        return activityClass != null && activityClass.startsWith(prefix)
     }
 }
 
@@ -79,7 +96,8 @@ class Quotes(private val corpus: List<Quote>, private val store: DurableStore) {
         require(corpus.size >= 2)
         require(corpus.map { it.id }.distinct().size == corpus.size)
         require(corpus.map { normalize(it.text) }.distinct().size == corpus.size)
-        require(corpus.all { normalize(it.text).split(' ').size in 8..16 && it.license.isNotBlank() && it.source.isNotBlank() })
+        require(corpus.map { words(it.text) }.distinct().size == corpus.size)
+        require(corpus.all { words(it.text).split(' ').size in 6..16 && it.license.isNotBlank() && it.source.isNotBlank() })
     }
     @Synchronized fun next(): Quote {
         val choices = corpus.filter { it.id != store.get("lastQuote") }
@@ -98,7 +116,10 @@ class Quotes(private val corpus: List<Quote>, private val store: DurableStore) {
                 }
             }
         }.lowercase(Locale.ROOT)
-        fun matches(input: String, quote: Quote) = normalize(input) == normalize(quote.text)
+        /** Only the words count: apostrophes are dropped (don't = dont) and any other punctuation separates words. */
+        fun words(text: String) = normalize(text.filterNot { it == '\'' || it == '’' }
+            .map { if (it.isLetterOrDigit()) it else ' ' }.joinToString(""))
+        fun matches(input: String, quote: Quote) = words(input) == words(quote.text)
         fun parse(text: String): List<Quote> = JSONArray(text).let { array ->
             (0 until array.length()).map { i -> array.getJSONObject(i).let {
                 Quote(it.getString("id"), it.getString("text"), it.getString("attribution"), it.getString("license"), it.getString("source"))

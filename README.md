@@ -2,7 +2,7 @@
 
 An Android launcher that adds a pause before opening distracting apps. Everyday tools open directly; Restricted apps ask you to type a short offline quote, then open for an independent ten-minute session with whole-display grayscale.
 
-Less Often started as a personal launcher. It is now available under the [MIT license](LICENSE), with the bundled original quotes dedicated under [CC0](docs/quotes.md).
+Less Often started as a personal launcher. It is now available under the [MIT license](LICENSE). The gate quotes are short public-domain passages (Thoreau, Emerson, William James, Seneca and others); see [quotes](docs/quotes.md).
 
 ## Status and compatibility
 
@@ -18,12 +18,12 @@ Less Often started as a personal launcher. It is now available under the [MIT li
 | Group | Behavior |
 | --- | --- |
 | Primary | Fixed Home tools: Phone, Messages, Camera, Maps, Clock and Settings. |
-| Secondary | Alphabetical drawer; opens immediately. |
-| Restricted | Separate drawer; type a quote for 600 seconds of access per package. Unknown launchable apps default here. |
+| Secondary | Alphabetical drawer; opens immediately. Unknown launchable apps, including new installs, default here. |
+| Restricted | Separate drawer; type a quote for 600 seconds of access per package. Chrome and Firefox Custom Tabs that other apps open (for example, to sign in) are not gated. |
 
 Sessions use elapsed time: reopening does not extend them, and background time counts. Notifications and inline actions stay native. Grayscale affects the entire display while a Restricted app is foregrounded, including system UI and the keyboard.
 
-The app list is currently a source configuration inherited from the original author's phone: **6 Primary, 57 Secondary, 40 Restricted** entries. Missing installed apps are omitted and listed in setup. Review [customization](docs/setup.md#customize-the-app-groups) before using it on another phone.
+The app list is currently a source configuration inherited from the original author's phone: **6 Primary, 66 Secondary, 32 Restricted** entries. Missing installed apps are omitted and listed in setup. Review [customization](docs/setup.md#customize-the-app-groups) before using it on another phone.
 
 Optional Usage Access enables local screen-time, unlock and Restricted-use measurements. Optional Notification Access counts observed notification instances without storing their contents. Tap today's activity on Home for totals, coverage and seven-day history. A dash means unavailable; partial coverage may omit activity. Comparisons need at least three eligible prior days through a shared time of day.
 
