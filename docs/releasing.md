@@ -1,13 +1,13 @@
 # Preparing a public release
 
-The repository license covers project code and documentation. Bundled quotes keep the terms described in [quotes.md](quotes.md), including a note on countries outside the United States. Gradle, AndroidX and other third-party components retain their own licenses; MIT does not relicense those dependencies.
+The repository license covers project code and documentation. Bundled quotes keep the terms described in [quotes.md](quotes.md), including a note on countries outside the United States. Bundled paintings are CC0 images listed in [images.md](images.md). Gradle, AndroidX and other third-party components retain their own licenses; MIT does not relicense those dependencies.
 
 Before changing repository visibility or publishing a source snapshot:
 
 - Review the complete proposed source and Git history for secrets and personal material. `.gitignore` prevents new accidental additions; it does not remove previously committed data. Review author email metadata and the bundled personal app list/specifications deliberately.
 - Exclude `.tools`, `.gradle`, `local.properties`, signing keys, private baseline files, app-data dumps, screenshots and generated artifacts. Never publish your development signing key. If a real secret was ever committed, revoke it and address history before publication.
-- Include all intended source files, including currently new/untracked 0.2 classes, resources, tests and the 0.2 specification. Verify a clean checkout builds without ignored local tooling.
-- Run the build, unit tests and lint in CONTRIBUTING.md. Record device checks separately; do not label Pixel 11 supported until checked. Version 0.2.0 is accepted for personal use and 0.3.0 is a candidate; distinguish that from validation on additional devices.
+- Include all intended source files, including new or untracked classes, resources, tests and specifications. Verify a clean checkout builds without ignored local tooling.
+- Run the build, unit tests and lint in CONTRIBUTING.md. Record device checks separately; do not label Pixel 11 supported until checked. Version 0.2.0 is accepted for personal use and 0.3.1 is a candidate; distinguish that from validation on additional devices.
 
 Before distributing an APK:
 

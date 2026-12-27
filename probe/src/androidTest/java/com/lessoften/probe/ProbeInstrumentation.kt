@@ -35,6 +35,8 @@ class ProbeInstrumentation : Instrumentation() {
                 "notification" -> notification()
                 "launcher" -> launcherNavigation()
                 "color-transitions" -> colorTransitions()
+                "manage" -> manageApps()
+                "card" -> sessionCard()
                 else -> smoke()
             }
             finish(0, Bundle().apply { putString("stream", "PASS: $mode\n") })
@@ -61,7 +63,7 @@ class ProbeInstrumentation : Instrumentation() {
         error(message)
     }
     private val startLabel = "Start 5-minute session"
-    private fun isGate() = nodes(launcher).any { it.text?.toString() == "Go Home" }
+    private fun isGate() = nodes(launcher).any { it.text?.toString() == "Do you really want to do this?" || it.text?.toString() == "Ready, if you still want to." }
     private fun waitSeconds(): Int? = nodes(launcher).mapNotNull { it.text?.toString() }.firstOrNull { it.matches(Regex("\\d+:\\d\\d")) }
         ?.split(':')?.let { it[0].toInt() * 60 + it[1].toInt() }
     private fun openDestination(value: String) {
@@ -91,17 +93,18 @@ class ProbeInstrumentation : Instrumentation() {
         if (record.firstOrNull() != boot) return 0
         return ((record.getOrNull(1)?.toLongOrNull() ?: 0) - SystemClock.elapsedRealtime()).takeIf { it in 1..300_000 } ?: 0
     }
+    private fun restrictedMillis() = Regex("<string name=\"restricted:${java.time.LocalDate.now()}\">(\\d+)<").find(shell("run-as $launcher cat shared_prefs/runtime.xml"))?.groupValues?.get(1)?.toLong() ?: 0L
     private fun requireLocked() = check(accessRemaining() == 0L) { "Let the active session expire before this mode" }
-    private fun startButton() = nodes(launcher).firstOrNull { it.text?.toString() == startLabel && it.isVisibleToUser }
-    private fun finishWait() {
+    private fun startButton(startLabel: String = this.startLabel) = nodes(launcher).firstOrNull { it.text?.toString() == startLabel && it.isVisibleToUser }
+    private fun finishWait(label: String = startLabel) {
         val left = waitSeconds() ?: error("Countdown missing")
         report("Waiting ${left}s on the countdown")
-        if (left > 0) check(startButton() == null) { "Session could start before the wait finished" }
+        if (left > 0) check(startButton(label) == null) { "Session could start before the wait finished" }
         val began = SystemClock.elapsedRealtime()
-        waitUntil("The wait did not finish", left * 1000L + 5_000) { check(isGate()) { "Countdown closed during the wait" }; startButton() != null }
+        waitUntil("The wait did not finish", left * 1000L + 5_000) { check(isGate()) { "Countdown closed during the wait" }; startButton(label) != null }
         check(SystemClock.elapsedRealtime() - began >= (left - 2) * 1000L) { "The wait finished early" }
         grantRequestedAt = SystemClock.elapsedRealtime()
-        check(startButton()!!.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        check(startButton(label)!!.performAction(AccessibilityNodeInfo.ACTION_CLICK))
         waitUntil("Countdown did not close after starting") { !isGate() }
         grantObservedAt = SystemClock.elapsedRealtime()
     }
@@ -116,7 +119,6 @@ class ProbeInstrumentation : Instrumentation() {
         shell("input tap ${bounds.centerX()} ${bounds.centerY()}")
     }
     private fun clickText(text: String) {
-        // Home now also labels a usage metric "Restricted". The navigation control is the last match.
         var node = nodes(launcher).lastOrNull { it.text?.toString() == text } ?: error("Launcher text missing: $text")
         while (!node.isClickable) node = node.parent ?: error("Not clickable: $text")
         tap(node)
@@ -136,31 +138,96 @@ class ProbeInstrumentation : Instrumentation() {
         key(KeyEvent.KEYCODE_HOME)
         waitUntil("Home did not return") { nodes(launcher).any { it.text?.toString() == "Secondary" } }
         clickText("Secondary")
-        waitUntil("Secondary drawer missing") { nodes(launcher).any { it.text?.toString() == "Home" } && nodes(launcher).none { it.text?.toString() == "Phone" } }
+        waitUntil("Secondary drawer missing") { nodes(launcher).any { it.text?.toString() == "Manage apps" } && nodes(launcher).none { it.text?.toString() == "Phone" } }
         clickText("Calculator")
         waitUntil("Secondary Calculator did not launch directly") { automation.windows.any { it.root?.packageName?.toString() == "com.google.android.calculator" } }
         check(!isGate())
         key(KeyEvent.KEYCODE_HOME)
-        waitUntil("Home did not return after Calculator") { nodes(launcher).any { it.text?.toString() == "Restricted" } }
-        clickText("Restricted")
-        waitUntil("Restricted drawer missing Chrome") { nodes(launcher).any { it.text?.toString() == "Chrome" } }
-        clickText("Chrome")
-        waitUntil("Launcher-originated Chrome challenge missing") { isGate() }
-        check(automation.windows.filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
-            .none { it.root?.packageName?.toString() == "com.android.chrome" }) { "Chrome launched before the wait" }
+        waitUntil("Home did not return after Calculator") { nodes(launcher).any { it.text?.toString() == "Restricted session" } }
+        check(nodes(launcher).none { it.text?.toString() == "Restricted" }) { "Home has a second way into Restricted apps" }
+        clickText("Restricted session")
+        waitUntil("Home card did not open the countdown") { isGate() }
         val previous = quote()
         key(KeyEvent.KEYCODE_BACK)
-        waitUntil("Back did not cancel challenge") { !isGate() }
-        key(KeyEvent.KEYCODE_HOME)
-        waitUntil("Home not available after Back") { nodes(launcher).any { it.text?.toString() == "Restricted" } }
-        clickText("Restricted")
-        waitUntil("Restricted drawer did not reopen") { nodes(launcher).any { it.text?.toString() == "Chrome" } }
-        clickText("Chrome")
-        waitUntil("Chrome did not challenge again") { isGate() }
+        waitUntil("Back did not cancel the countdown") { !isGate() }
+        waitUntil("Home not available after Back") { nodes(launcher).any { it.text?.toString() == "Restricted session" } }
+        clickText("Restricted session")
+        waitUntil("Countdown did not open again") { isGate() }
         check(quote() != previous)
         key(KeyEvent.KEYCODE_HOME)
-        waitUntil("Home did not cancel prelaunch gate") { !isGate() }
-        report("PASS: exact Home order; immediate Primary/Secondary launch; separate drawers; prelaunch challenge; Back/Home cancellation; quote differs")
+        waitUntil("Home did not cancel the countdown") { !isGate() }
+        waitUntil("Home card missing after cancel") { nodes(launcher).any { it.text?.toString() == "Restricted session" } }
+        val card = android.graphics.Rect().also { nodes(launcher).last { node -> node.text?.toString() == "Restricted session" }.getBoundsInScreen(it) }
+        report("Session card at ${card.centerX()} ${card.centerY()}")
+        report("PASS: exact Home order; Primary and Secondary open directly; one way into Restricted; Back/Home cancellation; quote differs")
+    }
+    private fun sessionCard() {
+        requireLocked()
+        fun openCard() {
+            key(KeyEvent.KEYCODE_HOME)
+            waitUntil("Home missing") { !isGate() && nodes(launcher).any { it.text?.toString() == "Restricted session" } }
+            clickText("Restricted session")
+            waitUntil("Home card did not open the countdown") { isGate() }
+        }
+        openCard()
+        val label = listOf("Start 1-minute wait", "Resume wait").first { startButton(it) != null }
+        val before = waitSeconds()
+        SystemClock.sleep(3_000)
+        check(waitSeconds() == before) { "The wait started without its button" }
+        check(startButton() == null)
+        check(startButton(label)!!.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        waitUntil("The button did not start the wait") { startButton(label) == null }
+        SystemClock.sleep(4_000)
+        openCard()
+        val paused = waitSeconds() ?: error("Countdown missing")
+        check(paused < before!!) { "The wait did not advance after its button" }
+        SystemClock.sleep(2_000)
+        check(waitSeconds() == paused) { "A paused wait resumed without its button" }
+        check(startButton("Resume wait")!!.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        waitUntil("The wait did not resume") { startButton("Resume wait") == null }
+        finishWait()
+        waitUntil("The Restricted drawer did not open") { nodes(launcher).any { it.text?.toString()?.startsWith("All open") == true } }
+        key(KeyEvent.KEYCODE_HOME)
+        report("PASS: the Home card waits for its button to start and resume, then opens the Restricted drawer")
+    }
+    private fun probeRow(): AccessibilityNodeInfo {
+        repeat(40) {
+            nodes(launcher).firstOrNull { it.text?.toString() == "Less Often Test Probe" && it.isVisibleToUser }?.let { return it }
+            check(nodes(launcher).first { it.isScrollable }.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) { "Probe missing from Manage apps" }
+            SystemClock.sleep(250)
+        }
+        error("Probe missing from Manage apps")
+    }
+    private fun toggleProbe() {
+        key(KeyEvent.KEYCODE_HOME)
+        waitUntil("Home missing") { nodes(launcher).any { it.text?.toString() == "Secondary" } }
+        clickText("Secondary")
+        waitUntil("Manage apps missing") { nodes(launcher).any { it.text?.toString() == "Manage apps" } }
+        clickText("Manage apps")
+        waitUntil("Manage apps did not open") { nodes(launcher).any { it.text?.toString()?.startsWith("Switch an app on") == true } }
+        var node = probeRow()
+        while (!node.isClickable) node = node.parent ?: error("Probe row is not clickable")
+        tap(node)
+    }
+    /** Only the disposable probe is moved; the user's own choices are never touched. */
+    private fun manageApps() {
+        openDestination("lessoften-test://manage/1")
+        waitUntil("Probe must start Restricted and locked") { isGate() }
+        toggleProbe()
+        val label = "Move Less Often Test Probe to Secondary"
+        waitUntil("Unrestricting did not open a countdown") { isGate() }
+        check((waitSeconds() ?: 0) >= 57) { "Unrestricting used progress from another wait" }
+        finishWait(label)
+        openDestination("lessoften-test://manage/2")
+        waitUntil("Unrestricted app did not open") { nodes(probe).any { it.text?.toString() == "Destination: lessoften-test://manage/2" } }
+        SystemClock.sleep(1_500); check(!isGate()) { "Unrestricted app was still gated" }
+        check(shell("settings get secure accessibility_display_daltonizer_enabled").trim() == "0") { "Unrestricted app is still gray" }
+        toggleProbe()
+        SystemClock.sleep(800); check(!isGate()) { "Restricting asked for a wait" }
+        openDestination("lessoften-test://manage/3")
+        waitUntil("Restricting did not take effect") { isGate() }
+        key(KeyEvent.KEYCODE_HOME)
+        report("PASS: unrestricting needs its own full wait, then opens directly in color; restricting is immediate")
     }
     private fun notification() {
         requireLocked()
@@ -287,6 +354,7 @@ class ProbeInstrumentation : Instrumentation() {
     }
     private fun smoke() {
         requireLocked()
+        val usedBefore = restrictedMillis()
         val started = SystemClock.elapsedRealtime()
         openDestination("lessoften-test://deep-link/42")
         waitUntil("Unknown launchable app was not gated") { isGate() }
@@ -338,8 +406,11 @@ class ProbeInstrumentation : Instrumentation() {
             val observed = SystemClock.elapsedRealtime()
             check(observed - grantRequestedAt >= 300_000) { "Gate appeared early" }
             check(observed - grantObservedAt <= 302_000) { "Expiry was late or reopening extended the session" }
-            check((waitSeconds() ?: 0) > 60) { "The next wait did not grow" }
+            check((waitSeconds() ?: 0) in 55..60) { "The next wait is not one minute" }
             waitUntil("Session timer outlived the session") { pillFrame() == null }
+            val used = restrictedMillis() - usedBefore
+            check(used in 280_000..301_000) { "Recorded $used ms of Restricted time for a session spent almost entirely in Restricted apps" }
+            report("PASS: recorded $used ms of Restricted time")
             report("PASS: real foreground expiry ${observed - grantRequestedAt} ms after the start click; next wait ${waitSeconds()}s")
         }
         key(KeyEvent.KEYCODE_HOME)

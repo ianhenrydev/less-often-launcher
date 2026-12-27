@@ -1,9 +1,9 @@
-param([ValidateSet('display', 'usage', 'history', 'segment', 'smoke', 'expiry', 'notification', 'launcher', 'color-transitions')][string]$Mode = 'smoke')
+param([ValidateSet('display', 'smoke', 'manage', 'card', 'expiry', 'notification', 'launcher', 'color-transitions')][string]$Mode = 'smoke')
 . "$PSScriptRoot/common.ps1"
 Assert-Pixel -ValidatedDeviceOnly
 Invoke-Adb shell input keyevent KEYCODE_WAKEUP | Out-Null
 $root = (Resolve-Path "$PSScriptRoot/..").Path
-$appTargeted = $Mode -in @('display', 'usage', 'history', 'segment')
+$appTargeted = $Mode -eq 'display'
 $gatePattern = '^com\.lessoften\.launcher/(?:\.GateService|com\.lessoften\.launcher\.GateService)$'
 function Get-EnabledServices {
     $value = (Invoke-Adb shell settings get secure enabled_accessibility_services | Out-String).Trim()

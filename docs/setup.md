@@ -32,9 +32,11 @@ On macOS/Linux replace `.\gradlew.bat` with `./gradlew`. The APK appears at `app
 
 ## Customize the app groups
 
-Edit `app/src/main/assets/app-buckets.json` before building if desired. Preserve the schema and valid JSON; place a package in one group only. The six Home tools and their order reflect the current UI design. Look up installed package IDs with `adb shell pm list packages`; identifiers are case-sensitive. This output describes your phone, so review it before sharing.
+On the phone, open Secondary → Manage apps, or use the button in setup. Switch an app on to restrict it immediately. Switching one off opens a one-minute countdown for that app. Choices are saved on the phone and survive updates. Phone, Messages, Camera, Maps, Clock and Settings stay fixed on Home.
 
-Secondary entries open directly. Restricted entries require an active session. Unknown launchable packages are Restricted by default, so apps unique to your phone may need moving to Secondary. Missing configured apps are harmless and listed in setup. One session covers every Restricted package. The session length, first wait, wait increase and pause limit are the `Seconds` values at the top of the file. There is no in-app policy editor; rebuild and install an update after edits. Run unit tests after changing policy and review any assertions tied to the original configuration.
+To change the starting groups, edit `app/src/main/assets/app-buckets.json` before building. Choices saved on the phone take priority over it. Preserve the schema and valid JSON; place a package in one group only. The six Home tools and their order reflect the current UI design. Look up installed package IDs with `adb shell pm list packages`; identifiers are case-sensitive. This output describes your phone, so review it before sharing.
+
+Secondary entries open directly. Restricted entries require an active session. Unknown launchable packages are Restricted by default, so apps unique to your phone may need moving to Secondary in Manage apps. Missing configured apps are harmless and listed in setup. One session covers every Restricted package. The session length, wait and pause limit are the `Seconds` values at the top of the file; rebuild and install an update after edits. Run unit tests after changing policy and review any assertions tied to the original configuration.
 
 ## 3. Record the display baseline and install
 
@@ -65,7 +67,7 @@ Manual recovery commands are in [recovery.md](recovery.md); a plain-text record 
 1. If Android blocks a sideloaded service, open Settings → Apps → Less Often → App info menu → Allow restricted settings. Menu wording may vary. This is an explicit action on the phone.
 2. Open Less Often setup → Accessibility settings and enable Less Often. Return to setup and verify the service is connected and the secure-setting grant is present. If it says enabled but disconnected, turn the service off and on again.
 3. Choose Home app → Less Often. The Less Often entry in another launcher's app drawer opens setup; setup is also linked from its accessibility settings.
-4. Optionally enable Usage Access and Notification Access through setup. They are separate permissions and neither is needed to use the core launcher/gate. Missing statistics should show dashes rather than zero.
+4. Open Manage apps from setup and choose which apps are Restricted.
 
 ## 5. Check a new phone before daily use
 

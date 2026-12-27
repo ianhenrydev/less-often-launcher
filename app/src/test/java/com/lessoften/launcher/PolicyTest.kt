@@ -9,6 +9,7 @@ class MemoryStore : DurableStore {
     val values = mutableMapOf<String, String>()
     var fail = false
     override fun get(key: String) = values[key]
+    override fun keys() = values.keys.toSet()
     override fun write(values: Map<String, String?>) {
         check(!fail)
         values.forEach { (k, v) -> if (v == null) this.values.remove(k) else this.values[k] = v }
@@ -37,15 +38,14 @@ class PolicyTest {
     }
     private val minute = 60_000L
     private val day = LocalDate.of(2026, 12, 27)
-    private fun sessions(store: DurableStore, clock: FakeClock, date: () -> LocalDate = { day }, zone: String = "UTC") =
-        Sessions(store, clock, SessionRules(), date, { zone })
+    private fun sessions(store: DurableStore, clock: FakeClock, date: () -> LocalDate = { day }) = Sessions(store, clock, SessionRules(), date)
     private fun Sessions.waitAndStart(clock: FakeClock) { openCountdown(); clock.elapsed += status().waitRemaining; start() }
     private fun rejected(action: () -> Unit) {
         try { action() } catch (_: IllegalStateException) { return } catch (_: IllegalArgumentException) { return }
         fail("must be rejected")
     }
     @Test fun bundledRulesMatchTheApprovedTimes() {
-        assertEquals(SessionRules(5 * minute, minute, minute, 5 * minute), BucketPolicy.parse(asset("app-buckets.json")).rules)
+        assertEquals(SessionRules(5 * minute, minute, 5 * minute), BucketPolicy.parse(asset("app-buckets.json")).rules)
     }
     @Test fun sessionNeedsTheWholeWaitAndNeverExtendsOnRead() {
         val store = MemoryStore(); val clock = FakeClock(); var access = sessions(store, clock)
@@ -72,7 +72,7 @@ class PolicyTest {
     }
     @Test fun pausedAndReadyWaitsLapseAfterFiveMinutes() {
         listOf(20_000L, 3 * minute).forEach { watched ->
-            val store = MemoryStore(); val clock = FakeClock(); val access = sessions(store, clock)
+            val clock = FakeClock(); val access = sessions(MemoryStore(), clock)
             access.openCountdown(); clock.elapsed += watched; access.pauseCountdown()
             clock.elapsed += 5 * minute; assertEquals((minute - watched).coerceAtLeast(0), access.status().waitRemaining)
             clock.elapsed += 1; assertEquals(minute, access.status().waitRemaining); assertFalse(access.status().waitStarted)
@@ -85,23 +85,14 @@ class PolicyTest {
         rejected { access.start() }
         access.openCountdown(); access.start(); assertEquals(5 * minute, access.remaining())
     }
-    @Test fun eachStartedSessionAddsAMinuteUntilMidnight() {
-        val store = MemoryStore(); val clock = FakeClock(); var date = day; val access = sessions(store, clock, { date })
-        for (number in 1..20) {
-            assertEquals(number * minute, access.waitTotal())
-            access.waitAndStart(clock); clock.elapsed += 5 * minute
-        }
-        access.openCountdown(); clock.elapsed += 1000; access.pauseCountdown() // Abandoned waits do not count
-        assertEquals(21 * minute, access.waitTotal())
-        assertEquals(21 * minute, sessions(store, clock, { date }).waitTotal())
-        date = date.plusDays(1); assertEquals(minute, access.waitTotal())
-    }
-    @Test fun nextWaitCannotBeginDuringASession() {
+    @Test fun waitNeverGrowsAndCannotBeginDuringASession() {
         val clock = FakeClock(); val access = sessions(MemoryStore(), clock)
-        access.waitAndStart(clock)
-        rejected { access.openCountdown() }; rejected { access.start() }
-        clock.elapsed += 5 * minute; access.openCountdown()
-        assertEquals(2 * minute, access.status().waitRemaining)
+        repeat(5) {
+            assertEquals(minute, access.status().waitRemaining)
+            access.waitAndStart(clock)
+            rejected { access.openCountdown() }; rejected { access.start() }
+            clock.elapsed += 5 * minute
+        }
     }
     @Test fun bootAndCorruptStateNeverManufactureAccess() {
         val store = MemoryStore(); val clock = FakeClock(); val access = sessions(store, clock)
@@ -110,12 +101,10 @@ class PolicyTest {
         clock.bootId = null; assertEquals(0, access.remaining()); rejected { access.openCountdown() }
         clock.bootId = "boot1"
         for (bad in listOf("boot1|9999999999999", "boot1|", "bad", "")) { store.values[Sessions.SESSION] = bad; assertEquals(0, access.remaining()) }
-        store.values["session:com.example.old"] = "boot1|${clock.elapsed + minute}"; assertEquals(0, access.remaining())
-        for (bad in listOf("bad", "boot2|60000|${clock.elapsed}", "boot1|60000|${clock.elapsed + 1}", "boot1|-5|${clock.elapsed}", "boot1|60000|x")) {
-            store.values["wait"] = bad; assertFalse(bad, access.status().waitStarted)
+        val now = clock.elapsed
+        for (bad in listOf("bad", "boot2|60000|$now|", "boot1|60000|${now + 1}|", "boot1|-5|$now|", "boot1|60000|x|", "boot1|60000|$now", "boot1|60000|$now|other.app")) {
+            store.values["wait:session"] = bad; assertFalse(bad, access.status().waitStarted)
         }
-        store.values["waitLevel"] = "$day|-4"; assertEquals(minute, access.waitTotal())
-        store.values["waitLevel"] = "junk"; assertEquals(minute, access.waitTotal())
     }
     @Test fun rebootDuringTheCountdownDiscardsProgress() {
         val clock = FakeClock(); val access = sessions(MemoryStore(), clock)
@@ -123,12 +112,12 @@ class PolicyTest {
         assertEquals(minute, access.status().waitRemaining); rejected { access.start() }
     }
     @Test fun failedSaveStartsNothingAndCanBeRetried() {
-        val store = MemoryStore(); val clock = FakeClock(); val access = sessions(store, clock)
+        val store = MemoryStore(); val clock = FakeClock(); val access = sessions(store, clock); val usage = DailyUsage(store, clock) { day }
         access.openCountdown(); clock.elapsed += minute; store.fail = true
         rejected { access.start() }
-        assertEquals(0, access.remaining()); assertEquals(0, access.openedToday()); assertEquals(minute, access.waitTotal())
+        assertEquals(0, access.remaining()); assertEquals(0, usage.sessions(day))
         store.fail = false; access.start()
-        assertEquals(5 * minute, access.remaining()); assertEquals(1, access.openedToday()); assertEquals(2 * minute, access.waitTotal())
+        assertEquals(5 * minute, access.remaining()); assertEquals(1, usage.sessions(day))
     }
     @Test fun failedPauseLosesProgressRatherThanGainingIt() {
         val store = MemoryStore(); val clock = FakeClock(); val access = sessions(store, clock)
@@ -136,30 +125,97 @@ class PolicyTest {
         rejected { access.pauseCountdown() }
         assertEquals(minute, access.status().waitRemaining)
     }
-    @Test fun countsSurviveRestartAndKeepEarlierPerAppCounts() {
+    private fun policy(store: DurableStore) = BucketPolicy(listOf(ConfiguredApp("home", "Home", Bucket.Primary),
+        ConfiguredApp("mail", "Mail", Bucket.Secondary), ConfiguredApp("video", "Video", Bucket.Restricted)), store = store)
+    @Test fun restrictingIsImmediateAndSurvivesRestart() {
+        val store = MemoryStore(); policy(store).restrict("mail")
+        assertEquals(Bucket.Restricted, policy(store).bucket("mail"))
+        rejected { policy(store).restrict("home") }
+        store.values[BucketPolicy.choiceKey("home")] = "Restricted"; assertEquals(Bucket.Primary, policy(store).bucket("home"))
+        store.values[BucketPolicy.choiceKey("video")] = "junk"; assertEquals(Bucket.Restricted, policy(store).bucket("video"))
+        store.values[BucketPolicy.choiceKey("new.app")] = "Primary"; assertEquals(Bucket.Restricted, policy(store).bucket("new.app"))
+    }
+    @Test fun unrestrictingNeedsThatAppsOwnFinishedWait() {
+        val store = MemoryStore(); val clock = FakeClock(); val access = sessions(store, clock)
+        rejected { access.finishMove("video") }
+        access.openCountdown(); clock.elapsed += minute
+        rejected { access.finishMove("video") } // A session wait does not count
+        access.start()
+        access.openCountdown("video"); clock.elapsed += minute - 1 // Allowed during a session, which does not skip it
+        rejected { access.finishMove("video") }
+        clock.elapsed += 1
+        rejected { access.finishMove("new.app") }; rejected { access.openCountdown("new.app") }
+        store.fail = true; rejected { access.finishMove("video") }
+        assertEquals(Bucket.Restricted, policy(store).bucket("video"))
+        store.fail = false; access.finishMove("video")
+        assertEquals(Bucket.Secondary, policy(store).bucket("video"))
+        assertEquals(minute, access.status("video").waitRemaining)
+    }
+    @Test fun waitsForDifferentPurposesDoNotShareProgress() {
+        val clock = FakeClock(); val access = sessions(MemoryStore(), clock)
+        access.openCountdown(); clock.elapsed += 50_000; access.pauseCountdown()
+        access.openCountdown("video"); assertEquals(minute, access.status("video").waitRemaining)
+        clock.elapsed += 40_000; access.pauseCountdown()
+        assertEquals(10_000, access.status().waitRemaining)
+        assertEquals(20_000, access.status("video").waitRemaining)
+        assertEquals(minute, access.status("other").waitRemaining)
+        access.openCountdown("other"); access.pauseCountdown() // Only one app's progress is kept
+        assertEquals(minute, access.status("video").waitRemaining)
+    }
+    private fun DailyUsage.use(clock: FakeClock, millis: Long) {
+        observe(true); repeat((millis / 500).toInt()) { clock.elapsed += 500; observe(true) }
+    }
+    @Test fun restrictedTimeCountsOnlyObservedUse() {
+        val store = MemoryStore(); val clock = FakeClock(); val usage = DailyUsage(store, clock) { day }
+        usage.use(clock, 61_000); usage.observe(false)
+        assertEquals(61_000, usage.millis(day))
+        clock.elapsed += minute; usage.observe(false); usage.observe(true) // Home or a locked screen
+        assertEquals(61_000, usage.millis(day))
+        clock.elapsed += 10 * minute; usage.observe(true) // Asleep or not running
+        assertEquals(61_000, usage.millis(day))
+        clock.elapsed += 1_500; usage.observe(false)
+        assertEquals(62_500, DailyUsage(store, clock) { day }.millis(day)) // Saved for a restart
+    }
+    @Test fun restrictedTimeSplitsAtMidnightAndLosesLittleOnACrash() {
+        val store = MemoryStore(); val clock = FakeClock(); var date = day; val usage = DailyUsage(store, clock) { date }
+        usage.use(clock, 25_000)
+        assertTrue(DailyUsage(store, clock) { date }.millis(day) >= 15_000)
+        date = day.plusDays(1); usage.use(clock, 5_000); usage.observe(false)
+        assertEquals(25_000, usage.millis(day)); assertEquals(5_000, usage.millis(date))
+    }
+    @Test fun failedUsageSaveKeepsTimeForTheNextOne() {
+        val store = MemoryStore(); val clock = FakeClock(); val usage = DailyUsage(store, clock) { day }
+        usage.use(clock, 5_000); store.fail = true; rejected { usage.observe(false) }
+        store.fail = false; usage.observe(false)
+        assertEquals(5_000, DailyUsage(store, clock) { day }.millis(day))
+    }
+    @Test fun upgradeKeepsSessionCountsAndDropsOldState() {
         val store = MemoryStore(); val clock = FakeClock()
-        store.values["grant:$day|UTC"] = """{"com.example.one":2,"com.example.two":1}"""
+        store.values.putAll(mapOf("grant:$day|UTC" to """{"com.example.one":2,"restricted-session":1}""", "grant:$day|Asia/Tokyo" to """{"restricted-session":1}""",
+            "grant:${day.minusDays(1)}|UTC" to "bad", "grantCountingStart" to "x", "waitLevel" to "$day|4", "wait" to "boot1|1|1", "lastQuote" to "a"))
+        repeat(2) { DailyUsage.migrate(store) }
+        assertEquals(mapOf("sessions:$day" to "4", "lastQuote" to "a"), store.values)
         sessions(store, clock).waitAndStart(clock)
-        assertEquals(4, sessions(store, clock).openedToday())
-        assertEquals(2 * minute, sessions(store, clock).waitTotal()) // Older counts do not lengthen the wait
+        assertEquals(5, DailyUsage(store, clock) { day }.sessions(day))
     }
-    @Test fun corruptGrantCountCannotAppearCompleteAndDoesNotPreventGrant() {
-        val store = MemoryStore(); val clock = FakeClock()
-        store.values["grantCountingStart"] = "${day.minusDays(1)}|UTC"
-        store.values["grant:$day|UTC"] = "bad"
-        val access = sessions(store, clock)
-        assertFalse(access.countReliableToday())
-        access.waitAndStart(clock)
-        assertEquals(5 * minute, access.remaining()); assertEquals(1, access.openedToday())
-        assertFalse(access.countReliableToday())
+    @Test fun historyKeepsSevenEarlierDays() {
+        val store = MemoryStore()
+        for (age in 0L..9L) { store.values["sessions:${day.minusDays(age)}"] = "1"; store.values["restricted:${day.minusDays(age)}"] = "1000" }
+        store.values["sessions:junk"] = "1"; store.values["bucket:sessions"] = "Secondary"
+        DailyUsage(store, FakeClock()) { day }.prune()
+        assertEquals(17, store.values.size); assertTrue("bucket:sessions" in store.values)
+        assertTrue("sessions:${day.minusDays(7)}" in store.values)
     }
-    @Test fun grantCoverageIsCompleteOnlyAfterTrackingStartsAndInTheSameZone() {
-        val store = MemoryStore(); val date = LocalDate.of(2026, 10, 31)
-        store.values["grantCountingStart"] = "2026-10-29|America/New_York"
-        val access = sessions(store, FakeClock(), { date }, "America/New_York")
-        assertFalse(access.countReliable(LocalDate.of(2026, 10, 29), "America/New_York"))
-        assertTrue(access.countReliable(LocalDate.of(2026, 10, 30), "America/New_York"))
-        assertFalse(access.countReliable(date, "UTC"))
+    @Test fun everyPaintingIsBundledCreditedAndFreeToUse() {
+        val json = org.json.JSONArray(asset("art/art.json")); val paintings = Painting.parse(asset("art/art.json"))
+        assertEquals(12, paintings.size)
+        assertEquals(paintings.map { "${it.id}.webp" }.toSet(), File("src/main/assets/art").list()!!.filter { it.endsWith(".webp") }.toSet())
+        for (i in 0 until json.length()) json.getJSONObject(i).let {
+            assertEquals("CC0-1.0", it.getString("license"))
+            assertTrue(it.getString("source").startsWith("https://")); assertTrue(it.getString("museum").isNotBlank())
+        }
+        val store = MemoryStore(); var previous = ""
+        repeat(200) { val next = Paintings(paintings, store).next().id; assertNotEquals(previous, next); previous = next }
     }
     @Test fun clockTextRoundsUp() {
         assertEquals(listOf("0:00", "0:01", "1:00", "4:12", "12:05"), listOf(0L, 1L, 59_001L, 252_000L, 725_000L).map(::clockText))

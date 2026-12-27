@@ -14,9 +14,11 @@ Build/install as described in README. Save baseline values before testing. Enabl
 .\scripts\test-device.ps1 -Mode smoke
 .\scripts\test-device.ps1 -Mode notification # start with the probe locked, e.g. after real expiry
 .\scripts\test-device.ps1 -Mode color-transitions
+.\scripts\test-device.ps1 -Mode manage
+.\scripts\test-device.ps1 -Mode card
 ```
 
-Smoke installs an unconfigured package with two launcher components. No session may be active at the start. It checks that the countdown pauses on Home, holds its value while away, resumes, and shows a different quote; that the notification shade also pauses it; and that the session cannot start early. After the full wait it checks the deep-link screen underneath, the session timer and touches through it, and that Chrome opens in the same session. It records time from launch request to observed gate, including process startup, rather than claiming zero latency. Each run starts a real session, so it lengthens that day's next wait.
+Smoke installs an unconfigured package with two launcher components. No session may be active at the start. It checks that the countdown pauses on Home, holds its value while away, resumes, and shows a different quote; that the notification shade also pauses it; and that the session cannot start early. After the full wait it checks the deep-link screen underneath, the session timer and touches through it, and that Chrome opens in the same session. It records time from launch request to observed gate, including process startup, rather than claiming zero latency. Each run starts a real session, which counts toward that day's total.
 
 Before starting another mode, allow the current session to expire. For a real production-duration session:
 
@@ -24,7 +26,9 @@ Before starting another mode, allow the current session to expire. For a real pr
 .\scripts\test-device.ps1 -Mode expiry
 ```
 
-This performs the same smoke steps then leaves the probe foregrounded until the actual 300-second production session expires. Do not use the phone during the wait. The runner never edits deadlines or production duration. It brackets the real start between the click and observed gate removal, rejects early gating, and allows two seconds of observation/scheduling latency. Device sleep and manual changes invalidate this foreground-only measurement; repeat if interrupted.
+This performs the same smoke steps then leaves the probe foregrounded until the actual 300-second production session expires. Do not use the phone during the wait. The runner never edits deadlines or production duration. It brackets the real start between the click and observed gate removal, rejects early gating, and allows two seconds of observation/scheduling latency. Device sleep and manual changes invalidate this foreground-only measurement; repeat if interrupted. It also compares the recorded Restricted time with the session length.
+
+Manage mode moves only the disposable probe. It checks that unrestricting needs its own full wait, that the probe then opens directly and in color, and that restricting it again is immediate. Start it with no active session.
 
 The probe's `display` mode can separately open Sleeper externally, verify the gate and secure-key transform, and return Home to verify baseline, when the service is enabled:
 
@@ -42,16 +46,19 @@ The disposable probe uses its own `FLAG_KEEP_SCREEN_ON` for the real foreground-
 
 ## Launcher/catalog
 
-- UI-01/02: inspect Home's exact Phone, Messages, Camera, Maps, Clock, Settings order. Confirm text-only dark layout, ordinary status/navigation bars, distinct Secondary/Restricted navigation and alphabetized scrollable lists. Back and Home return Home. Launch one Primary and one Secondary.
+- UI-01/02: inspect Home's exact Phone, Messages, Camera, Maps, Clock, Settings order. Confirm the dark layout, ordinary status/navigation bars, the Secondary card, the session card as the only way into Restricted apps, and alphabetized scrollable lists. Back and Home return Home. Launch one Primary and one Secondary.
 - UI-03: compare setup/catalog with the approved configuration. The initial exact 6/57/40 mapping is unit-tested; current installed entries are also reported by display instrumentation. Verify PPM Community / RAZ Care labels from Android rather than inferred names.
 - UI-04/05: install/update/disable/enable/remove/reinstall only the disposable probe. It must appear Restricted without source edits; both launcher components must share the session. After removing it, no stale launch target should remain. Avoid uninstalling any existing user app.
-- UI-06: inspect the main manifest and installed exported components. Only Home/setup launch surfaces, protected service binding and private boot receiver exist. No intent extra or UI changes buckets or grants a session.
+- UI-06: inspect the main manifest and installed exported components. Only Home/setup launch surfaces, protected service binding and private boot receiver exist. No intent extra changes buckets or grants a session.
 
 ## Countdown, cancellation and safety
 
-- GATE-01/02/03: open the countdown from the Home card, a drawer entry and an external link. The start button must appear only at zero, and the screen must stay awake.
+- GATE-01/02/03: open the countdown from the Home card and an external link. From the card, the wait must not move until its button is tapped. The session button must appear only at zero, and the screen must stay awake while the wait runs.
 - GATE-04: leave with Home, Back, Recents, another app and the notification shade. The wait must hold its value, resume within five minutes with another quote, and start over after that.
-- GATE-05: start three sessions in one day and confirm waits of one, two and three minutes, then one minute after midnight.
+- GATE-05: start several sessions in one day and confirm every wait is one minute.
+- GATE-07: check that text is readable over every painting, in color from Home and in grayscale over a Restricted app, including at 2× font size.
+- MANAGE-01: restrict a Secondary app and confirm it is gated at once. Unrestrict it, confirm the separate one-minute wait, and confirm the choice survives an update.
+- USE-01: compare Restricted time with a timed session. Locking the phone or leaving for Home must stop it.
 - GATE-06/OPS-02: lock during the countdown; unlock; confirm the wait paused and no overlay blocks keyguard. With the user present, exercise an incoming ordinary call and safety/system interruptions, messaging, authentication, Wallet/tickets and navigation. Do not place real emergency calls as a test.
 
 ## Time and lifecycle
