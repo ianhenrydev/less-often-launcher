@@ -9,7 +9,7 @@ import android.view.*
 import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONArray
 
-/** Uses actual key events, never a grant endpoint, modified production duration, or private preferences. */
+/** Sits through the actual wait: never a grant endpoint, modified production duration, or private preferences. */
 class ProbeInstrumentation : Instrumentation() {
     private lateinit var automation: UiAutomation
     private var mode = "smoke"
@@ -60,7 +60,10 @@ class ProbeInstrumentation : Instrumentation() {
         while (SystemClock.elapsedRealtime() < until) { if (condition()) return; SystemClock.sleep(100) }
         error(message)
     }
-    private fun isGate() = nodes(launcher).any { it.text?.toString() == "Open for 10 minutes" }
+    private val startLabel = "Start 5-minute session"
+    private fun isGate() = nodes(launcher).any { it.text?.toString() == "Go Home" }
+    private fun waitSeconds(): Int? = nodes(launcher).mapNotNull { it.text?.toString() }.firstOrNull { it.matches(Regex("\\d+:\\d\\d")) }
+        ?.split(':')?.let { it[0].toInt() * 60 + it[1].toInt() }
     private fun openDestination(value: String) {
         shell("am start -a android.intent.action.VIEW -d $value -n $probe/.ProbeActivity")
     }
@@ -80,29 +83,38 @@ class ProbeInstrumentation : Instrumentation() {
         val texts = (0 until array.length()).map { array.getJSONObject(it).getString("text") }
         return nodes(launcher).firstNotNullOfOrNull { node -> node.text?.toString()?.takeIf { it in texts } } ?: error("No quote")
     }
-    private fun typeQuote(text: String) {
-        val input = nodes(launcher).first { it.className?.toString()?.endsWith("EditText") == true }
-        check(!input.performAction(AccessibilityNodeInfo.ACTION_PASTE)) { "Paste unexpectedly accepted" }
-        check(!input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-        })) { "Accessibility insertion unexpectedly accepted" }
-        input.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-        val events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(text.toCharArray()) ?: error("Cannot generate key events")
-        events.forEach { automation.injectInputEvent(it, true) }
-        check(nodes(launcher).first { it.className?.toString()?.endsWith("EditText") == true }.text.toString() == text) { "Typed text was not retained" }
+    /** Read-only check of the shared deadline, never a grant/write endpoint. */
+    private fun accessRemaining(): Long {
+        val xml = shell("run-as $launcher cat shared_prefs/runtime.xml")
+        val record = Regex("<string name=\"session:shared\">([^<]+)</string>").find(xml)?.groupValues?.get(1)?.split('|') ?: return 0
+        val boot = android.provider.Settings.Global.getInt(targetContext.contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1).toString()
+        if (record.firstOrNull() != boot) return 0
+        return ((record.getOrNull(1)?.toLongOrNull() ?: 0) - SystemClock.elapsedRealtime()).takeIf { it in 1..300_000 } ?: 0
     }
-    private fun completeQuote() {
-        typeQuote(quote())
+    private fun requireLocked() = check(accessRemaining() == 0L) { "Let the active session expire before this mode" }
+    private fun startButton() = nodes(launcher).firstOrNull { it.text?.toString() == startLabel && it.isVisibleToUser }
+    private fun finishWait() {
+        val left = waitSeconds() ?: error("Countdown missing")
+        report("Waiting ${left}s on the countdown")
+        if (left > 0) check(startButton() == null) { "Session could start before the wait finished" }
+        val began = SystemClock.elapsedRealtime()
+        waitUntil("The wait did not finish", left * 1000L + 5_000) { check(isGate()) { "Countdown closed during the wait" }; startButton() != null }
+        check(SystemClock.elapsedRealtime() - began >= (left - 2) * 1000L) { "The wait finished early" }
         grantRequestedAt = SystemClock.elapsedRealtime()
-        check(nodes(launcher).first { it.text?.toString() == "Open for 10 minutes" }.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-        waitUntil("Gate did not dismiss after correct typing") { !isGate() }
+        check(startButton()!!.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        waitUntil("Countdown did not close after starting") { !isGate() }
         grantObservedAt = SystemClock.elapsedRealtime()
+    }
+    private fun pillFrame(): android.graphics.Rect? {
+        val dump = shell("dumpsys window windows")
+        val block = dump.split(Regex("(?m)^  Window #")).firstOrNull { it.lineSequence().first().contains("Less Often session timer") } ?: return null
+        return Regex("[ m]frame=\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]", RegexOption.IGNORE_CASE).find(block)?.destructured
+            ?.let { (l, t, r, b) -> android.graphics.Rect(l.toInt(), t.toInt(), r.toInt(), b.toInt()) }
     }
     private fun tap(node: AccessibilityNodeInfo) {
         val bounds = android.graphics.Rect(); node.getBoundsInScreen(bounds)
         shell("input tap ${bounds.centerX()} ${bounds.centerY()}")
     }
-    private fun keyboard() = shell("dumpsys input_method").lineSequence().any { it.trim() == "mInputShown=true" }
     private fun clickText(text: String) {
         // Home now also labels a usage metric "Restricted". The navigation control is the last match.
         var node = nodes(launcher).lastOrNull { it.text?.toString() == text } ?: error("Launcher text missing: $text")
@@ -110,6 +122,7 @@ class ProbeInstrumentation : Instrumentation() {
         tap(node)
     }
     private fun launcherNavigation() {
+        requireLocked()
         key(KeyEvent.KEYCODE_HOME)
         waitUntil("Primary Home not shown") { nodes(launcher).any { it.text?.toString() == "Phone" } }
         val primary = listOf("Phone", "Messages", "Camera", "Maps", "Clock", "Settings")
@@ -134,11 +147,8 @@ class ProbeInstrumentation : Instrumentation() {
         clickText("Chrome")
         waitUntil("Launcher-originated Chrome challenge missing") { isGate() }
         check(automation.windows.filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
-            .none { it.root?.packageName?.toString() == "com.android.chrome" }) { "Chrome launched before the quote" }
+            .none { it.root?.packageName?.toString() == "com.android.chrome" }) { "Chrome launched before the wait" }
         val previous = quote()
-        val events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents("partial".toCharArray())!!
-        events.forEach { automation.injectInputEvent(it, true) }
-        if (keyboard()) { key(KeyEvent.KEYCODE_BACK); waitUntil("IME did not close") { !keyboard() } }
         key(KeyEvent.KEYCODE_BACK)
         waitUntil("Back did not cancel challenge") { !isGate() }
         key(KeyEvent.KEYCODE_HOME)
@@ -148,13 +158,12 @@ class ProbeInstrumentation : Instrumentation() {
         clickText("Chrome")
         waitUntil("Chrome did not challenge again") { isGate() }
         check(quote() != previous)
-        val text = nodes(launcher).first { it.className?.toString()?.endsWith("EditText") == true }.text?.toString()
-        check(text.isNullOrEmpty() || text == "Type the quote") { "Partial input was restored" }
         key(KeyEvent.KEYCODE_HOME)
         waitUntil("Home did not cancel prelaunch gate") { !isGate() }
-        report("PASS: exact Home order; immediate Primary/Secondary launch; separate drawers; prelaunch challenge; Back/Home cancellation; partial input discarded; quote differs")
+        report("PASS: exact Home order; immediate Primary/Secondary launch; separate drawers; prelaunch challenge; Back/Home cancellation; quote differs")
     }
     private fun notification() {
+        requireLocked()
         key(KeyEvent.KEYCODE_HOME)
         val manager = targetContext.getSystemService(NotificationManager::class.java)
         ProbeNotifications.post(targetContext)
@@ -191,39 +200,22 @@ class ProbeInstrumentation : Instrumentation() {
                 ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle())
         }
         waitUntil("Notification activity was not gated") { isGate() }
-        val original = quote()
-        val input = nodes(launcher).first { it.className?.toString()?.endsWith("EditText") == true }
-        tap(input)
-        waitUntil("Gboard did not open for the overlay") { keyboard() }
-        check(isGate() && quote() == original) { "IME opening canceled the attempt" }
-        key(KeyEvent.KEYCODE_BACK)
-        waitUntil("Back did not hide the keyboard") { !keyboard() }
-        check(isGate() && quote() == original) { "IME closing canceled the attempt" }
-        tap(nodes(launcher).first { it.className?.toString()?.endsWith("EditText") == true })
-        waitUntil("IME did not reopen") { keyboard() }
-        val wrong = original.removeSuffix(".")
-        typeQuote(wrong)
-        check(nodes(launcher).first { it.text?.toString() == "Open for 10 minutes" }.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-        check(isGate()) { "Incorrect punctuation unexpectedly granted access" }
-        repeat(wrong.length) { key(KeyEvent.KEYCODE_DEL) }
-        val varied = "  " + original.uppercase(java.util.Locale.ROOT).replace(" ", "  ") + "  "
-        typeQuote(varied)
-        check(nodes(launcher).first { it.text?.toString() == "Open for 10 minutes" }.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-        waitUntil("Correct case/space variation was rejected") { !isGate() }
+        finishWait()
         waitUntil("Native notification destination was discarded") {
             nodes(probe).any { it.text?.toString() == "Destination: lessoften-test://notification/42" }
         }
-        report("PASS: native notification content destination gated and preserved; IME opens/closes without canceling; punctuation rejected; case/extra spaces accepted")
+        report("PASS: native notification content destination gated and preserved")
         shell("am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $probe/.OtherEntry")
-        waitUntil("Alias did not share package access") { nodes(probe).any { it.text?.toString() == "Destination: generic-home" } }
+        waitUntil("Alias did not share the session") { nodes(probe).any { it.text?.toString() == "Destination: generic-home" } }
         check(!isGate())
-        report("PASS: separate launcher alias shares the same package window")
+        report("PASS: separate launcher alias shares the session")
         key(KeyEvent.KEYCODE_HOME)
         // Leave only synthetic content foregrounded with its window keep-awake flag between stages.
         if (mode == "notification") openDestination("lessoften-test://ready/next-stage")
         manager.cancel(42)
     }
     private fun displayRoundTrip() {
+        requireLocked()
         // Ordinary app transitions exercise the production journal; never mutate secure values in the test.
         val before = listOf("accessibility_display_daltonizer", "accessibility_display_daltonizer_enabled").associateWith {
             shell("settings get secure $it").trim()
@@ -245,18 +237,10 @@ class ProbeInstrumentation : Instrumentation() {
         SystemClock.sleep(600)
         val keys = listOf("accessibility_display_daltonizer", "accessibility_display_daltonizer_enabled")
         val baseline = keys.associateWith { android.provider.Settings.Secure.getString(targetContext.contentResolver, it) }
-        fun accessRemaining(): Long {
-            // Read-only check of this disposable package's deadline, never a grant/write endpoint.
-            val xml = shell("run-as $launcher cat shared_prefs/runtime.xml")
-            val record = Regex("<string name=\"session:${Regex.escape(probe)}\">([^<]+)</string>").find(xml)?.groupValues?.get(1)?.split('|') ?: return 0
-            val boot = android.provider.Settings.Global.getInt(targetContext.contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1).toString()
-            if (record.firstOrNull() != boot) return 0
-            return ((record.getOrNull(1)?.toLongOrNull() ?: 0) - SystemClock.elapsedRealtime()).takeIf { it in 1..600_000 } ?: 0
-        }
         if (accessRemaining() in 1..30_000) SystemClock.sleep(accessRemaining() + 100)
         val locked = accessRemaining() == 0L
         openDestination("lessoften-test://color/42")
-        if (locked) { waitUntil("Locked probe was not gated") { isGate() }; completeQuote() }
+        if (locked) { waitUntil("Locked probe was not gated") { isGate() }; finishWait() }
         waitUntil("Probe was not actually unlocked at its requested destination") {
             !isGate() && nodes(probe).any { it.text?.toString() == "Destination: lessoften-test://color/42" }
         }
@@ -302,33 +286,61 @@ class ProbeInstrumentation : Instrumentation() {
         report("PASS: Home restored both exact baseline settings after transition test")
     }
     private fun smoke() {
+        requireLocked()
         val started = SystemClock.elapsedRealtime()
         openDestination("lessoften-test://deep-link/42")
         waitUntil("Unknown launchable app was not gated") { isGate() }
         report("Gate observed within ${SystemClock.elapsedRealtime() - started} ms of test launch request (includes app startup)")
         val first = quote()
+        SystemClock.sleep(6_000)
+        check(startButton() == null) { "Session could start immediately" }
+        val before = waitSeconds() ?: error("Countdown missing")
         key(KeyEvent.KEYCODE_HOME)
         waitUntil("Home left an actionable gate") { !isGate() }
+        waitUntil("Home does not offer to resume the wait") { nodes(launcher).any { it.text?.toString() == "to wait. Tap to resume" } }
+        val paused = waitSeconds() ?: error("Home does not show the paused wait")
+        check(paused in before - 3..before) { "Pausing changed the wait from $before to $paused" }
+        SystemClock.sleep(5_000)
+        check(waitSeconds() == paused) { "The wait advanced away from the countdown" }
         openDestination("lessoften-test://deep-link/42")
         waitUntil("Canceled attempt did not gate again") { isGate() }
+        check((waitSeconds() ?: -1) in paused - 3..paused) { "The wait did not resume where it paused" }
         check(quote() != first) { "Canceled quote repeated" }
-        completeQuote()
+        report("PASS: wait pauses on Home, holds while away, resumes, and shows another quote")
+        check(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS))
+        waitUntil("Notification shade did not pause the countdown") { !isGate() }
+        check(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE))
+        waitUntil("Countdown did not return after the shade closed") { isGate() }
+        finishWait()
         waitUntil("External destination was discarded") { nodes(probe).any { it.text?.toString() == "Destination: lessoften-test://deep-link/42" } }
+        waitUntil("Session timer missing over the Restricted app") { pillFrame() != null }
+        val pill = pillFrame()!!
+        shell("input tap ${pill.centerX()} ${pill.centerY()}")
+        waitUntil("The session timer blocked a touch") { nodes(probe).any { it.text?.toString()?.equals("Underlying touches: 1", ignoreCase = true) == true } }
+        report("PASS: timer shown at $pill; touches reach the app beneath it")
         key(KeyEvent.KEYCODE_HOME)
+        waitUntil("Session timer stayed over Home") { pillFrame() == null }
+        waitUntil("Home does not show the active session") { nodes(launcher).any { it.text?.toString() == "left. Tap for Restricted apps" } }
+        shell("am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n com.android.chrome/com.google.android.apps.chrome.Main")
+        waitUntil("Chrome did not open in the shared session") { automation.windows.any { it.root?.packageName?.toString() == "com.android.chrome" } }
+        SystemClock.sleep(1_500); check(!isGate()) { "A second Restricted app needed its own session" }
+        waitUntil("Session timer missing over Chrome") { pillFrame() != null }
         openDestination("lessoften-test://second/43")
         waitUntil("Unlocked app did not reopen at second destination") { nodes(probe).any { it.text?.toString() == "Destination: lessoften-test://second/43" } }
         check(!isGate())
-        report("PASS: unknown app default, cancellation/nonrepeat, clipboard restrictions, typed completion, deep-link destination, valid-window reopen")
-        if (mode == "ten-minute") {
-            while (SystemClock.elapsedRealtime() - grantObservedAt < 602_000) {
+        report("PASS: unknown app default, wait completion, deep-link destination, one session across two Restricted apps")
+        if (mode == "expiry") {
+            while (SystemClock.elapsedRealtime() - grantObservedAt < 302_000) {
                 if (isGate()) break
                 SystemClock.sleep(200)
             }
-            check(isGate()) { "Foreground did not gate at real 600-second expiry" }
+            check(isGate()) { "Foreground did not gate at real 300-second expiry" }
             val observed = SystemClock.elapsedRealtime()
-            check(observed - grantRequestedAt >= 600_000) { "Gate appeared early" }
-            check(observed - grantObservedAt <= 602_000) { "Expiry was late or reopening extended the session" }
-            report("PASS: real foreground expiry without another launch; gate observed ${observed - grantRequestedAt} ms after completion click (grant-observation bracket ${grantObservedAt - grantRequestedAt} ms)")
+            check(observed - grantRequestedAt >= 300_000) { "Gate appeared early" }
+            check(observed - grantObservedAt <= 302_000) { "Expiry was late or reopening extended the session" }
+            check((waitSeconds() ?: 0) > 60) { "The next wait did not grow" }
+            waitUntil("Session timer outlived the session") { pillFrame() == null }
+            report("PASS: real foreground expiry ${observed - grantRequestedAt} ms after the start click; next wait ${waitSeconds()}s")
         }
         key(KeyEvent.KEYCODE_HOME)
     }

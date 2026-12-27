@@ -12,6 +12,7 @@ import java.time.ZoneId
 class PreferencesStore(context: Context) : DurableStore {
     private val prefs = context.getSharedPreferences("runtime", Context.MODE_PRIVATE)
     override fun get(key: String) = prefs.getString(key, null)
+    fun keys(): Set<String> = prefs.all.keys.toSet()
     @Synchronized override fun write(values: Map<String, String?>) {
         val edit = prefs.edit()
         values.forEach { (key, value) -> if (value == null) edit.remove(key) else edit.putString(key, value) }
@@ -43,6 +44,9 @@ class LessOftenApp : Application() {
                 }.toMap()
                 store.write(migrated + mapOf("grantHistory" to null))
             }
+            // Before 0.3 every package had its own session. None of those may carry over.
+            val oldSessions = store.keys().filter { it.startsWith("session:") && it != Sessions.SESSION }
+            if (oldSessions.isNotEmpty()) store.write(oldSessions.associateWith { null })
             if (store.get("grantCountingStart") == null) store.write(mapOf("grantCountingStart" to "${LocalDate.now()}|${ZoneId.systemDefault().id}"))
         }
         policy = BucketPolicy.parse(assets.open("app-buckets.json").bufferedReader().use { it.readText() })
@@ -51,7 +55,7 @@ class LessOftenApp : Application() {
             override fun now() = SystemClock.elapsedRealtime()
             override fun boot(): String? = Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1)
                 .takeIf { it >= 0 }?.toString()
-        }, policy.durationMillis)
+        }, policy.rules)
         display = DisplayJournal(store, object : ColorSettings {
             override fun read(key: String) = Settings.Secure.getString(contentResolver, key)
             override fun put(key: String, value: String?) {

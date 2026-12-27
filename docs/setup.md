@@ -34,7 +34,7 @@ On macOS/Linux replace `.\gradlew.bat` with `./gradlew`. The APK appears at `app
 
 Edit `app/src/main/assets/app-buckets.json` before building if desired. Preserve the schema and valid JSON; place a package in one group only. The six Home tools and their order reflect the current UI design. Look up installed package IDs with `adb shell pm list packages`; identifiers are case-sensitive. This output describes your phone, so review it before sharing.
 
-Secondary entries open directly. Restricted entries require a quote. Unknown launchable packages are Restricted by default, so apps unique to your phone may need moving to Secondary. Missing configured apps are harmless and listed in setup. Sessions apply to packages, including all their launcher aliases. There is no in-app policy editor; rebuild and install an update after edits. Run unit tests after changing policy and review any assertions tied to the original configuration.
+Secondary entries open directly. Restricted entries require an active session. Unknown launchable packages are Restricted by default, so apps unique to your phone may need moving to Secondary. Missing configured apps are harmless and listed in setup. One session covers every Restricted package. The session length, first wait, wait increase and pause limit are the `Seconds` values at the top of the file. There is no in-app policy editor; rebuild and install an update after edits. Run unit tests after changing policy and review any assertions tied to the original configuration.
 
 ## 3. Record the display baseline and install
 
@@ -71,7 +71,7 @@ Manual recovery commands are in [recovery.md](recovery.md); a plain-text record 
 
 Use [acceptance.md](acceptance.md) as the full manual checklist. Its original reference device is Pixel 6a; record Pixel 11 observations separately, without treating the old results as certification.
 
-At minimum, check Phone and Settings remain reachable, Primary and Secondary apps open, and a Restricted app shows the quote challenge. Test typing with your keyboard, Back/Home cancellation, reopening within a grant, and expiry after a real ten minutes. Check notification and link destinations. Verify grayscale while Restricted is foregrounded and exact recorded color restoration on Home. Check lock/unlock and service reconnect, and retain a recovery route. Do not use the Pixel-specific automated suite as proof of Pixel 11 support.
+At minimum, check Phone and Settings remain reachable, Primary and Secondary apps open, and a Restricted app shows the countdown. Test Back/Home cancellation, resuming a paused wait, opening several Restricted apps in one session, the timer, and expiry after a real five minutes. Check notification and link destinations. Verify grayscale while Restricted is foregrounded and exact recorded color restoration on Home. Check lock/unlock and service reconnect, and retain a recovery route. Do not use the Pixel-specific automated suite as proof of Pixel 11 support.
 
 ## Updates, sharing and troubleshooting
 

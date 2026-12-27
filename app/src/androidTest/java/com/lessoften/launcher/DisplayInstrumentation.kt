@@ -82,7 +82,6 @@ class DisplayInstrumentation : Instrumentation() {
         val baseline = DisplayJournal.transform.keys.associateWith { Settings.Secure.getString(targetContext.contentResolver, it) }
         try {
             check(app.securePermission()) { "ADB secure-settings grant missing" }
-            check(Quotes.normalize("\u00A0 ONE\u2003two \n") == "one two") { "Android whitespace normalization differs" }
             check(!app.display.active()) { "Resolve the existing journal in setup before this isolated test" }
             app.display.apply()
             check(DisplayJournal.transform.all { (key, value) -> Settings.Secure.getString(targetContext.contentResolver, key) == value })

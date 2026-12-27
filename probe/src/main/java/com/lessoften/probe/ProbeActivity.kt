@@ -26,11 +26,12 @@ class ProbeActivity : Activity() {
                 text = "Post native test notification"
                 setOnClickListener { ProbeNotifications.post(this@ProbeActivity) }
             })
-            addView(Button(this@ProbeActivity).apply {
-                text = "Underlying touches: 0"
-                var touches = 0
-                setOnClickListener { touches++; text = "Underlying touches: $touches" }
-            })
+            val counter = Button(this@ProbeActivity).apply { text = "Underlying touches: 0" }
+            var touches = 0
+            val count = android.view.View.OnClickListener { touches++; counter.text = "Underlying touches: $touches" }
+            counter.setOnClickListener(count)
+            setOnClickListener(count) // Includes the area beneath the session timer.
+            addView(counter)
         })
     }
 }

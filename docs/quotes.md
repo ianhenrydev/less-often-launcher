@@ -1,9 +1,23 @@
 # Offline quote corpus
 
-The six short quotations in `app/src/main/assets/quotes.json` are original aphorisms written for the Less Often project in 2026. They are attributed to **Less Often project, 2026**, not to a historical author. Each has a stable ID, 8–16 whitespace-delimited words, source metadata, and `CC0-1.0` licensing metadata. They were bundled during development; there is no runtime generation or network retrieval.
+`app/src/main/assets/quotes.json` holds 149 short quotes. One is shown on each countdown. They are bundled with the app: nothing is generated or downloaded at runtime.
 
-To the extent copyright or related rights exist in these original project texts, the project dedicates them to the public domain under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/). Full legal text: https://creativecommons.org/publicdomain/zero/1.0/legalcode.
+## Stoic quotes
 
-The original source is the repository's `quotes.json` corpus. Attribution is displayed separately and is never part of the typed answer. A new attempt persists its chosen ID before displaying, excluding the last displayed ID across cancellation, package changes and process restarts. Matching uses trimmed/collapsed Unicode whitespace and locale-independent lowercase; punctuation remains significant.
+143 quotes come from public-domain English translations. Each is one complete sentence, copied by script from the source text and matched to its section, rather than taken from a quotation site. Only typography was changed: curly apostrophes became straight ones, and `--` became an em dash.
 
-The input suppresses context-menu/selection paste, keyboard paste shortcuts, accessibility paste/set-text, drag/drop, autofill and rich clipboard content. Keyboards can still emit arbitrary plain text as if typed; distinguishing every such insertion requires a custom keyboard and is outside this personal-use boundary. No unfinished input or attempt is restored.
+- **Marcus Aurelius**, *Meditations*, translated by George Long: [Project Gutenberg 15877](https://www.gutenberg.org/ebooks/15877). Cited by book and section.
+- **Epictetus**, *Enchiridion*, translated by Thomas Wentworth Higginson: [Project Gutenberg 45109](https://www.gutenberg.org/ebooks/45109).
+- **Epictetus**, *The Golden Sayings*, translated by Hastings Crossley: [Project Gutenberg 871](https://www.gutenberg.org/ebooks/871). The appended fragments of doubtful attribution are not used.
+- **Seneca**, *Minor Dialogues*, translated by Aubrey Stewart: [Project Gutenberg 64576](https://www.gutenberg.org/ebooks/64576).
+- **Seneca**, *Moral Letters to Lucilius* 1–49, translated by Richard M. Gummere (1917): [Wikisource](https://en.wikisource.org/wiki/Moral_letters_to_Lucilius).
+
+"Public domain" here means in the United States. Gummere died in 1969, so his translation may still be protected in countries where copyright lasts for the author's life plus 70 years. Check this before distributing the app elsewhere.
+
+## Original quotes
+
+Six aphorisms were written for the project in 2026 and are attributed to **Less Often project, 2026**. To the extent copyright or related rights exist in them, the project dedicates them to the public domain under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/). Full legal text: https://creativecommons.org/publicdomain/zero/1.0/legalcode.
+
+## Rules for the file
+
+Every entry has a unique ID, unique text of at most 200 characters, an attribution, a license and a source. Unit tests enforce this. The chosen ID is saved before display, so the same quote never appears twice in a row, even after a cancellation or restart.
