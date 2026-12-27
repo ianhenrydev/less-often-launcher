@@ -1,12 +1,12 @@
 # Less Often
 
-An Android launcher that adds a pause before opening distracting apps. Everyday tools open directly; Restricted apps ask you to type a short offline quote, then open for an independent ten-minute session with whole-display grayscale.
+An Android launcher that adds a pause before opening distracting apps. Everyday tools open directly. Restricted apps make you sit through a short countdown, then one five-minute session opens all of them, with whole-display grayscale.
 
-Less Often started as a personal launcher. It is now available under the [MIT license](LICENSE), with the bundled original quotes dedicated under [CC0](docs/quotes.md).
+Less Often started as a personal launcher. It is now available under the [MIT license](LICENSE). The bundled quotes are public-domain Stoic translations and originals dedicated under [CC0](docs/quotes.md).
 
 ## Status and compatibility
 
-**Version 0.2.0 is accepted for personal use**, confirmed November 6, 2026 after more than a week of daily testing. It adds fixed Home tiles, app icons and optional local usage awareness. Version 0.1.1 remains the accepted MVP baseline. See [validation evidence](docs/validation.md) and [current limitations](docs/limitations.md).
+**Version 0.3.0 is a candidate**: it replaces typed quotes with a timed wait and shares one session across Restricted apps. Version 0.2.0 is the latest version accepted for personal use, confirmed November 6, 2026. See [validation evidence](docs/validation.md) and [current limitations](docs/limitations.md).
 
 - Requires **Android API 37 or newer** (`minSdk = 37`). Check the actual OS/API on your phone; the model name alone does not establish compatibility.
 - Device testing so far covers a **Pixel 6a on Android 17 / API 37**. **Pixel 11 has not been tested.** Setup permits API 37+ devices but this is not a compatibility guarantee.
@@ -19,9 +19,9 @@ Less Often started as a personal launcher. It is now available under the [MIT li
 | --- | --- |
 | Primary | Fixed Home tools: Phone, Messages, Camera, Maps, Clock and Settings. |
 | Secondary | Alphabetical drawer; opens immediately. |
-| Restricted | Separate drawer; type a quote for 600 seconds of access per package. Unknown launchable apps default here. |
+| Restricted | Separate drawer; wait on a countdown, then a 300-second session opens every Restricted app. Unknown launchable apps default here. |
 
-Sessions use elapsed time: reopening does not extend them, and background time counts. Notifications and inline actions stay native. Grayscale affects the entire display while a Restricted app is foregrounded, including system UI and the keyboard.
+The first wait each day is one minute, and each session you start adds a minute to the next. The wait only advances while you stay on the countdown. A small timer shows the time left over Restricted apps and on Home. Sessions use elapsed time: reopening does not extend them, and background time counts. Notifications and inline actions stay native. Grayscale affects the entire display while a Restricted app is foregrounded, including system UI and the keyboard.
 
 The app list is currently a source configuration inherited from the original author's phone: **6 Primary, 57 Secondary, 40 Restricted** entries. Missing installed apps are omitted and listed in setup. Review [customization](docs/setup.md#customize-the-app-groups) before using it on another phone.
 
@@ -69,7 +69,7 @@ Output: `app/build/outputs/apk/debug/app-debug.apk`. Toolchain: Gradle 9.5.0 wit
 - [Architecture](docs/architecture.md)
 - [Manual acceptance checklist](docs/acceptance.md)
 - [Validation history](docs/validation.md)
-- [Closed MVP specification](launcher-mvp-spec.md) and [0.2 specification](launcher-v0.2-spec.md)
+- [0.3 specification](launcher-v0.3-spec.md), with the closed [MVP](launcher-mvp-spec.md) and [0.2](launcher-v0.2-spec.md) specifications
 - [Open-source release checklist](docs/releasing.md)
 
 The separate `probe` module and device instrumentation are development tools, excluded from the launcher APK. Device test scripts deliberately require the validated Pixel 6a / API 37 and drive the phone; see the acceptance guide before running them.

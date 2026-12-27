@@ -9,18 +9,20 @@ import java.time.ZoneId
 
 enum class Bucket { Primary, Secondary, Restricted }
 data class ConfiguredApp(val packageName: String, val name: String, val bucket: Bucket)
-class BucketPolicy(val entries: List<ConfiguredApp>, val durationMillis: Long = 600_000) {
-    init {
-        require(entries.map { it.packageName }.distinct().size == entries.size) { "Duplicate package assignment" }
-        require(durationMillis == 600_000L) { "The approved access window is 600 seconds" }
-    }
+/** Each started session adds one [waitIncreaseMillis] to the next wait until local midnight. */
+data class SessionRules(val sessionMillis: Long = 300_000, val firstWaitMillis: Long = 60_000,
+    val waitIncreaseMillis: Long = 60_000, val waitLapseMillis: Long = 300_000) {
+    init { require(sessionMillis > 0 && firstWaitMillis > 0 && waitIncreaseMillis >= 0 && waitLapseMillis > 0) { "Invalid session rules" } }
+}
+class BucketPolicy(val entries: List<ConfiguredApp>, val rules: SessionRules = SessionRules()) {
+    init { require(entries.map { it.packageName }.distinct().size == entries.size) { "Duplicate package assignment" } }
     private val byPackage = entries.associateBy { it.packageName }
     fun bucket(packageName: String) = byPackage[packageName]?.bucket ?: Bucket.Restricted
     fun configured(packageName: String) = byPackage[packageName]
     companion object {
         fun parse(text: String): BucketPolicy {
             val json = JSONObject(text.removePrefix("\uFEFF"))
-            require(json.getInt("schemaVersion") == 1)
+            require(json.getInt("schemaVersion") == 2)
             require(json.getString("defaultBucket") == "Restricted")
             val entries = Bucket.entries.flatMap { bucket ->
                 val array = json.getJSONArray(bucket.name.lowercase(Locale.ROOT))
@@ -28,7 +30,9 @@ class BucketPolicy(val entries: List<ConfiguredApp>, val durationMillis: Long = 
                     ConfiguredApp(it.getString("package"), it.getString("name"), bucket)
                 } }
             }
-            return BucketPolicy(entries, json.getLong("sessionDurationSeconds") * 1000)
+            fun millis(key: String) = json.getLong(key) * 1000
+            return BucketPolicy(entries, SessionRules(millis("sessionDurationSeconds"), millis("firstWaitSeconds"),
+                millis("waitIncreaseSeconds"), millis("waitLapseSeconds")))
         }
     }
 }
@@ -39,31 +43,85 @@ interface DurableStore {
     fun write(values: Map<String, String?>)
 }
 interface ElapsedClock { fun now(): Long; fun boot(): String? }
-class Sessions(private val store: DurableStore, private val clock: ElapsedClock, private val duration: Long,
+/** [waitRemaining] is zero when the wait is finished; [waitStarted] is true while progress is held or counting. */
+data class AccessStatus(val sessionRemaining: Long, val waitRemaining: Long, val waitTotal: Long, val waitStarted: Boolean)
+
+/**
+ * One session shared by every Restricted package, reached through a wait that advances only between
+ * [openCountdown] and [pauseCountdown]. Live progress stays in memory, so losing the process never adds any.
+ */
+class Sessions(private val store: DurableStore, private val clock: ElapsedClock, private val rules: SessionRules,
     private val today: () -> LocalDate = { LocalDate.now() }, private val zone: () -> String = { ZoneId.systemDefault().id }) {
-    @Synchronized fun remaining(pkg: String): Long {
+    companion object {
+        const val SESSION = "session:shared"
+        private const val WAIT = "wait"
+        private const val LEVEL = "waitLevel"
+        private const val COUNT = "restricted-session"
+    }
+    private data class Counting(val boot: String, val since: Long, val earned: Long)
+    private var counting: Counting? = null
+
+    @Synchronized fun remaining(): Long {
         val boot = clock.boot() ?: return 0
-        val parts = store.get("session:$pkg")?.split('|') ?: return 0
+        val parts = store.get(SESSION)?.split('|') ?: return 0
         val deadline = parts.getOrNull(1)?.toLongOrNull() ?: return 0
         val now = clock.now()
-        if (parts[0] != boot || deadline <= now || deadline - now > duration) return 0
+        if (parts[0] != boot || deadline <= now || deadline - now > rules.sessionMillis) return 0
         return deadline - now
     }
-    @Synchronized fun grant(pkg: String) {
+    private fun startedToday(): Int {
+        val parts = store.get(LEVEL)?.split('|') ?: return 0
+        return if (parts[0] == today().toString()) parts.getOrNull(1)?.toIntOrNull()?.coerceAtLeast(0) ?: 0 else 0
+    }
+    @Synchronized fun waitTotal(): Long = rules.firstWaitMillis + startedToday() * rules.waitIncreaseMillis
+    /** Progress saved by an earlier visit, unless it lapsed, predates this boot or is malformed. */
+    private fun paused(): Long? {
+        val boot = clock.boot() ?: return null
+        val parts = store.get(WAIT)?.split('|') ?: return null
+        val earned = parts.getOrNull(1)?.toLongOrNull() ?: return null
+        val left = parts.getOrNull(2)?.toLongOrNull() ?: return null
+        val away = clock.now() - left
+        return earned.takeIf { parts[0] == boot && it >= 0 && away in 0..rules.waitLapseMillis }
+    }
+    private fun earned(): Long? {
+        val live = counting ?: return paused()
+        val now = clock.now()
+        return if (live.boot == clock.boot() && now >= live.since) live.earned + now - live.since else null
+    }
+    @Synchronized fun status(): AccessStatus {
+        val total = waitTotal(); val earned = earned()
+        return AccessStatus(remaining(), (total - (earned ?: 0)).coerceIn(0, total), total, earned != null)
+    }
+    @Synchronized fun openCountdown() {
         val boot = requireNotNull(clock.boot()) { "Cannot determine boot identity; access remains locked" }
-        // The count and deadline share one durable transaction: a failed commit exposes neither.
+        check(remaining() == 0L) { "A session is already active" }
+        if (counting?.boot != boot) counting = Counting(boot, clock.now(), paused() ?: 0)
+    }
+    @Synchronized fun pauseCountdown() {
+        val live = counting ?: return
+        val earned = earned()?.coerceAtMost(waitTotal())
+        counting = null
+        store.write(mapOf(WAIT to earned?.let { "${live.boot}|$it|${clock.now()}" }))
+    }
+    @Synchronized fun start() {
+        val boot = requireNotNull(clock.boot()) { "Cannot determine boot identity; access remains locked" }
+        check(remaining() == 0L) { "A session is already active" }
+        check(counting != null && status().waitRemaining == 0L) { "The wait is not finished" }
+        // Deadline, statistics and the next wait share one durable transaction: a failed commit exposes none.
         val date = today()
         val key = "grant:$date|${zone()}"
         val parsed = runCatching { JSONObject(store.get(key) ?: "{}") }
         val counts = parsed.getOrElse { JSONObject() }
-        counts.put(pkg, counts.optInt(pkg, 0) + 1)
-        val writes = mutableMapOf<String, String?>("session:$pkg" to "$boot|${clock.now() + duration}", key to counts.toString())
+        counts.put(COUNT, counts.optInt(COUNT, 0) + 1)
+        val writes = mutableMapOf<String, String?>(SESSION to "$boot|${clock.now() + rules.sessionMillis}",
+            key to counts.toString(), LEVEL to "$date|${startedToday() + 1}", WAIT to null)
         if (parsed.isFailure) writes["grantCountingStart"] = "$date|${zone()}"
         store.write(writes)
+        counting = null
     }
-    fun openedToday(pkg: String? = null): Int {
+    fun openedToday(): Int {
         val counts = runCatching { JSONObject(store.get("grant:${today()}|${zone()}") ?: "{}") }.getOrElse { return 0 }
-        return if (pkg != null) counts.optInt(pkg, 0) else counts.keys().asSequence().sumOf { counts.optInt(it, 0) }
+        return counts.keys().asSequence().sumOf { counts.optInt(it, 0) }
     }
     fun countReliable(date: LocalDate, zoneId: String): Boolean {
         val start = store.get("grantCountingStart")?.split('|') ?: return false
@@ -73,13 +131,17 @@ class Sessions(private val store: DurableStore, private val clock: ElapsedClock,
     }
     fun countReliableToday(): Boolean = countReliable(today(), zone())
 }
+/** Rounds up so a countdown reaches 0:00 only when no time is left. */
+fun clockText(millis: Long): String { val seconds = (millis + 999) / 1000; return "%d:%02d".format(Locale.ROOT, seconds / 60, seconds % 60) }
+
 data class Quote(val id: String, val text: String, val attribution: String, val license: String, val source: String)
 class Quotes(private val corpus: List<Quote>, private val store: DurableStore) {
     init {
         require(corpus.size >= 2)
         require(corpus.map { it.id }.distinct().size == corpus.size)
         require(corpus.map { normalize(it.text) }.distinct().size == corpus.size)
-        require(corpus.all { normalize(it.text).split(' ').size in 8..16 && it.license.isNotBlank() && it.source.isNotBlank() })
+        // The length limit keeps a quote on one phone screen beside the countdown.
+        require(corpus.all { it.text.length in 1..200 && it.attribution.isNotBlank() && it.license.isNotBlank() && it.source.isNotBlank() })
     }
     @Synchronized fun next(): Quote {
         val choices = corpus.filter { it.id != store.get("lastQuote") }
@@ -88,17 +150,7 @@ class Quotes(private val corpus: List<Quote>, private val store: DurableStore) {
         return quote
     }
     companion object {
-        fun normalize(text: String) = buildString {
-            var whitespace = false
-            text.forEach { character ->
-                if (character.isWhitespace()) { if (isNotEmpty()) whitespace = true }
-                else {
-                    if (whitespace) { append(' '); whitespace = false }
-                    append(character)
-                }
-            }
-        }.lowercase(Locale.ROOT)
-        fun matches(input: String, quote: Quote) = normalize(input) == normalize(quote.text)
+        fun normalize(text: String) = text.trim().split(Regex("\\s+")).joinToString(" ").lowercase(Locale.ROOT)
         fun parse(text: String): List<Quote> = JSONArray(text).let { array ->
             (0 until array.length()).map { i -> array.getJSONObject(i).let {
                 Quote(it.getString("id"), it.getString("text"), it.getString("attribution"), it.getString("license"), it.getString("source"))

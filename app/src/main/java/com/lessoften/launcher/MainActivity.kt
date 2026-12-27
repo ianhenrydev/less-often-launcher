@@ -108,6 +108,8 @@ class MainActivity : ComponentActivity() {
                 if (trackingMessage.isNotEmpty()) { Spacer(Modifier.height(8.dp)); Text(trackingMessage, color = secondary, fontSize = 12.sp) }
                 usage?.comparison?.let { Text(it.label(), color = secondary, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp)) }
             }
+            Spacer(Modifier.height(10.dp))
+            SessionCard(now)
             Spacer(Modifier.height(18.dp))
             val configured = state.policy.entries.filter { it.bucket == Bucket.Primary }
             configured.chunked(2).forEach { pair ->
@@ -134,6 +136,26 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    private fun minutes(millis: Long) = "${millis / 60_000} min"
+    @Composable private fun SessionCard(now: Long) {
+        val status = remember(now) { state.sessions.status() }
+        val session = minutes(state.policy.rules.sessionMillis)
+        val (value, detail) = when {
+            status.sessionRemaining > 0 -> clockText(status.sessionRemaining) to "left. Tap for Restricted apps"
+            status.waitStarted && status.waitRemaining == 0L -> "Ready" to "Tap to start your $session session"
+            status.waitStarted -> clockText(status.waitRemaining) to "to wait. Tap to resume"
+            else -> "Start" to "${minutes(status.waitTotal)} wait, then $session"
+        }
+        Column(Modifier.fillMaxWidth().background(surface, RoundedCornerShape(14.dp))
+            .clickable { if (status.sessionRemaining > 0) bucket = Bucket.Restricted else startSession() }
+            .semantics(mergeDescendants = true) {}.padding(16.dp)) {
+            Text("Restricted session", color = secondary, fontSize = 12.sp)
+            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(value, color = if (status.sessionRemaining > 0) accent else primary, fontSize = 22.sp, style = TextStyle(fontFeatureSettings = "tnum"))
+                Text(detail, Modifier.padding(start = 10.dp), color = secondary, fontSize = 13.sp)
+            }
+        }
+    }
     @Composable private fun Symbol(name: String, color: Color) {
         val icon = when (name) {
             "Phone" -> R.drawable.symbol_phone
@@ -149,17 +171,21 @@ class MainActivity : ComponentActivity() {
     @Composable private fun Drawer(which: Bucket, now: Long) {
         val apps = state.catalog.list(which)
         LazyColumn(Modifier.fillMaxSize().background(background).windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 28.dp)) {
-            item { Text("Home", Modifier.clickable { bucket = Bucket.Primary }.padding(vertical = 18.dp), color = secondary); Text(which.name, fontSize = 26.sp, color = primary, modifier = Modifier.padding(bottom = 18.dp)) }
+            item { Text("Home", Modifier.clickable { bucket = Bucket.Primary }.padding(vertical = 18.dp), color = secondary); Text(which.name, fontSize = 26.sp, color = primary, modifier = Modifier.padding(bottom = if (which == Bucket.Restricted) 4.dp else 18.dp))
+                if (which == Bucket.Restricted) {
+                    val status = remember(now) { state.sessions.status() }
+                    Text(if (status.sessionRemaining > 0) "All open · ${clockText(status.sessionRemaining)} left"
+                        else if (status.waitRemaining == 0L) "Ready to start" else "Locked · ${clockText(status.waitRemaining)} wait",
+                        color = secondary, fontSize = 13.sp, modifier = Modifier.padding(bottom = 18.dp))
+                }
+            }
             val groups = apps.groupBy { it.label.trim().firstOrNull()?.let { c -> if (c.isLetter()) c.uppercaseChar().toString() else "#" } ?: "#" }
             groups.forEach { (heading, entries) ->
                 item(key = "section:$heading") { Text(heading, color = accent, fontSize = 13.sp, modifier = Modifier.padding(top = 14.dp, bottom = 4.dp)) }
                 items(entries, key = { it.component.flattenToString() }) { app ->
                     Row(Modifier.fillMaxWidth().clickable { launch(app) }.heightIn(min = 60.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         AppIcon(app, which == Bucket.Restricted)
-                        Column(Modifier.padding(start = 16.dp)) {
-                            Text(app.label, color = primary, fontSize = 17.sp)
-                            if (which == Bucket.Restricted) { val remaining = remember(now, app.packageName) { state.sessions.remaining(app.packageName) }; Text(if (remaining > 0) "Open · ${(remaining + 59_999)/60_000}m left" else "Locked", color = secondary, fontSize = 12.sp) }
-                        }
+                        Text(app.label, color = primary, fontSize = 17.sp, modifier = Modifier.padding(start = 16.dp))
                     }
                 }
             }
@@ -202,6 +228,10 @@ class MainActivity : ComponentActivity() {
             }
             Button(onClick = { startActivity(Intent(this@MainActivity, SetupActivity::class.java)) }, modifier = Modifier.padding(vertical = 20.dp)) { Text("Access and setup") }
         }
+    }
+    private fun startSession() {
+        val service = GateService.current
+        if (service == null) startActivity(Intent(this, SetupActivity::class.java)) else service.requestSession { bucket = Bucket.Restricted }
     }
     private fun launch(entry: AppEntry) {
         if (entry.bucket == Bucket.Restricted) {

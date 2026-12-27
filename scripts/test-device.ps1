@@ -1,4 +1,4 @@
-param([ValidateSet('display', 'usage', 'history', 'segment', 'smoke', 'ten-minute', 'notification', 'launcher', 'color-transitions')][string]$Mode = 'smoke')
+param([ValidateSet('display', 'usage', 'history', 'segment', 'smoke', 'expiry', 'notification', 'launcher', 'color-transitions')][string]$Mode = 'smoke')
 . "$PSScriptRoot/common.ps1"
 Assert-Pixel -ValidatedDeviceOnly
 Invoke-Adb shell input keyevent KEYCODE_WAKEUP | Out-Null

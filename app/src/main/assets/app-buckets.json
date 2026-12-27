@@ -1,8 +1,11 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "approvedOn": "2026-10-30",
   "defaultBucket": "Restricted",
-  "sessionDurationSeconds": 600,
+  "sessionDurationSeconds": 300,
+  "firstWaitSeconds": 60,
+  "waitIncreaseSeconds": 60,
+  "waitLapseSeconds": 300,
   "primary": [
     {"package":"com.google.android.dialer","name":"Phone"},
     {"package":"com.google.android.apps.messaging","name":"Messages"},

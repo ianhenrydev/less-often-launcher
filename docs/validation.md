@@ -1,6 +1,19 @@
-# Validation report — updated November 6, 2026
+# Validation report — updated December 27, 2026
 
-## Current status — version 0.2.0
+## Version 0.3.0 candidate
+
+**Not yet accepted.** Checked December 27, 2026 on the Pixel 6a / API 37. Build, unit tests and lint passed on Linux.
+
+- The countdown paused on Home, held its value while away, and resumed with a different quote. The notification shade also paused it. The start button appeared only at zero.
+- Waits of one, two and three minutes followed successive sessions on the same day.
+- A session started from the Home card opened the Restricted drawer. A separate session opened both the probe and Chrome.
+- The session timer appeared over both apps, let a touch reach the app beneath, and disappeared on Home and at expiry.
+- With the probe in the foreground, the countdown was observed between 24 and 154 ms after the real five-minute deadline. An earlier run was discarded because the phone's Home button was tapped during it; that session ended in the background without interrupting Home.
+- 32 activity transitions caused no grayscale-setting writes, and Home restored the exact baseline.
+- A notification's destination was kept through the wait. The shade row was not reachable by automation, so its real content PendingIntent was sent instead of a literal tap.
+- Not checked on the device: the five-minute lapse, locking the phone during a wait, reboot, midnight reset, upgrading with active 0.2 sessions, large font sizes and full-screen or landscape apps. Unit tests cover the lapse, reboot and midnight rules.
+
+## Version 0.2.0
 
 **Accepted; spec closed November 6, 2026.** The user confirmed the 0.2 changes after more than a week of daily testing. This supersedes the earlier candidate status. Acceptance is for personal use on the existing Pixel 6a; Pixel 11 remains unvalidated. The historical checks below retain their original scope: user acceptance does not imply that every separately instrumented edge case was performed.
 

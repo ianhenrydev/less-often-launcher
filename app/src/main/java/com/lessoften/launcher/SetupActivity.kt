@@ -32,7 +32,7 @@ class SetupActivity : ComponentActivity() {
                         Text("Less Often setup", style = MaterialTheme.typography.headlineMedium)
                         Text(state.capabilityProblem() ?: "Accessibility connected and secure-setting grant present. Device acceptance checks are still required.")
                         if (GateService.current == null) Text("If Less Often already appears enabled in Accessibility settings, turn it off and back on to reconnect the service.")
-                        Text("Gates use package/window metadata. No message text is collected. Notifications and inline actions stay native. Access lasts 600 elapsed seconds per app; disabling this service bypasses the gate.")
+                        Text("Gates use package/window metadata. No message text is collected. Notifications and inline actions stay native. After the wait, one 5-minute session opens every Restricted app; disabling this service bypasses the gate.")
                         val usageGranted = getSystemService(AppOpsManager::class.java).unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), packageName) == AppOpsManager.MODE_ALLOWED
                         val notificationsGranted = getSystemService(NotificationManager::class.java).isNotificationListenerAccessGranted(ComponentName(this@SetupActivity, UsageNotificationListener::class.java))
                         Text("Usage access: ${if (usageGranted) "enabled" else "not enabled"}. Used for local device and Restricted app activity.")
