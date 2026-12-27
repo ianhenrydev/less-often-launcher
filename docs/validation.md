@@ -1,5 +1,19 @@
 # Validation report — updated December 27, 2026
 
+## Version 0.3.1 candidate
+
+**Not yet accepted.** Checked December 27, 2026 on the Pixel 6a / API 37. Build, 37 unit tests and lint passed on Linux.
+
+- Updating in place from 0.3.0 kept that day's session count and the enabled accessibility service, and deleted the older usage records.
+- Home opened Primary and Secondary apps directly. The session card was the only way into Restricted apps. Back and Home cancelled the countdown.
+- Unrestricting the probe needed its own full minute, after which it opened directly in color. Restricting it again was immediate. The first run of this check failed because Manage apps listed an app with two launcher entries under the wrong one's name; this was fixed and the check passed.
+- A real five-minute session recorded 299,358 ms of Restricted time. The countdown returned 300,312 ms after the start tap, and the next wait was 60 seconds.
+- Notification destinations, session sharing, the session timer and 32 activity transitions passed as in 0.3.0.
+- The countdown was inspected in color over all 12 paintings and was readable. Home and one countdown were also inspected at 2× font size, then the original size was restored.
+- The session card was then moved below Secondary and given a start button. On the final build the wait stayed still until that button was tapped, paused and resumed the same way, and opened the Restricted drawer after the session started. Navigation passed again.
+- After the expiry, notification and transition checks, the painting fade, two Home text details and the Manage apps names were changed. Unit tests, lint, navigation, the paintings, large text and Manage apps were checked again after those changes; the longer checks were not repeated.
+- Not checked on the device: each painting in grayscale or at 2× font size, locking the phone during a wait or a session, the five-minute lapse, reboot, midnight, keeping app choices across an update, and full-screen or landscape apps. Unit tests cover the lapse, reboot, midnight and saved-choice rules.
+
 ## Version 0.3.0 candidate
 
 **Not yet accepted.** Checked December 27, 2026 on the Pixel 6a / API 37. Build, unit tests and lint passed on Linux.

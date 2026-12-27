@@ -72,6 +72,15 @@ class AppCatalog(private val context: Context, private val policy: BucketPolicy)
                 ?: a.component.flattenToString().compareTo(b.component.flattenToString())
         }
     }
+    /** One row per package, using the app's own name when it has several launcher entries. The fixed Home apps are left out. */
+    fun manageable(): List<AppEntry> = entries.filter { it.bucket != Bucket.Primary }.groupBy { it.packageName }.values
+        .map { same ->
+            val first = same.minBy { it.component.flattenToString() }
+            val name = if (same.size == 1) null else runCatching {
+                context.packageManager.run { getApplicationLabel(getApplicationInfo(first.packageName, 0)).toString() }
+            }.getOrNull()
+            if (name.isNullOrBlank()) first else first.copy(label = name)
+        }.sortedWith { a, b -> Collator.getInstance().compare(a.label, b.label) }
     fun missing() = policy.entries.filter { configured -> entries.none { it.packageName == configured.packageName } }
     fun launch(entry: AppEntry) {
         // Re-resolve on every launch; stale or removed components never become a crashing target.

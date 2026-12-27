@@ -1,12 +1,12 @@
 # Less Often
 
-An Android launcher that adds a pause before opening distracting apps. Everyday tools open directly. Restricted apps make you sit through a short countdown, then one five-minute session opens all of them, with whole-display grayscale.
+An Android launcher that adds a pause before opening distracting apps. Everyday tools open directly. Restricted apps make you sit through a one-minute countdown over a landscape painting, then one five-minute session opens all of them, with whole-display grayscale.
 
-Less Often started as a personal launcher. It is now available under the [MIT license](LICENSE). The bundled quotes are public-domain Stoic translations and originals dedicated under [CC0](docs/quotes.md).
+Less Often started as a personal launcher. It is now available under the [MIT license](LICENSE). The bundled quotes are public-domain Stoic translations and originals dedicated under [CC0](docs/quotes.md), and the paintings are [CC0 museum images](docs/images.md).
 
 ## Status and compatibility
 
-**Version 0.3.0 is a candidate**: it replaces typed quotes with a timed wait and shares one session across Restricted apps. Version 0.2.0 is the latest version accepted for personal use, confirmed November 6, 2026. See [validation evidence](docs/validation.md) and [current limitations](docs/limitations.md).
+**Version 0.3.1 is a candidate**: a fixed one-minute wait, a screen for choosing which apps are Restricted, and simpler usage tracking. Version 0.2.0 is the latest version accepted for personal use, confirmed November 6, 2026. See [validation evidence](docs/validation.md) and [current limitations](docs/limitations.md).
 
 - Requires **Android API 37 or newer** (`minSdk = 37`). Check the actual OS/API on your phone; the model name alone does not establish compatibility.
 - Device testing so far covers a **Pixel 6a on Android 17 / API 37**. **Pixel 11 has not been tested.** Setup permits API 37+ devices but this is not a compatibility guarantee.
@@ -18,14 +18,14 @@ Less Often started as a personal launcher. It is now available under the [MIT li
 | Group | Behavior |
 | --- | --- |
 | Primary | Fixed Home tools: Phone, Messages, Camera, Maps, Clock and Settings. |
-| Secondary | Alphabetical drawer; opens immediately. |
-| Restricted | Separate drawer; wait on a countdown, then a 300-second session opens every Restricted app. Unknown launchable apps default here. |
+| Secondary | Alphabetical drawer, opened from a Home card; apps open immediately. |
+| Restricted | Wait one minute on a countdown, then a 300-second session opens every Restricted app and their drawer. Unknown launchable apps default here. |
 
-The first wait each day is one minute, and each session you start adds a minute to the next. The wait only advances while you stay on the countdown. A small timer shows the time left over Restricted apps and on Home. Sessions use elapsed time: reopening does not extend them, and background time counts. Notifications and inline actions stay native. Grayscale affects the entire display while a Restricted app is foregrounded, including system UI and the keyboard.
+From the Home card, a button starts the wait; opening a Restricted app starts it at once. It only advances while you stay on the countdown. A small timer shows the time left over Restricted apps and on Home. Sessions use elapsed time: reopening does not extend them, and background time counts. Notifications and inline actions stay native. Grayscale affects the entire display while a Restricted app is foregrounded, including system UI and the keyboard.
 
-The app list is currently a source configuration inherited from the original author's phone: **6 Primary, 57 Secondary, 40 Restricted** entries. Missing installed apps are omitted and listed in setup. Review [customization](docs/setup.md#customize-the-app-groups) before using it on another phone.
+**Manage apps**, in the Secondary drawer and in setup, moves apps between Secondary and Restricted. Restricting an app is immediate. Unrestricting one takes its own one-minute countdown. The starting groups come from the original author's phone: **6 Primary, 57 Secondary, 40 Restricted** entries. See [customization](docs/setup.md#customize-the-app-groups).
 
-Optional Usage Access enables local screen-time, unlock and Restricted-use measurements. Optional Notification Access counts observed notification instances without storing their contents. Tap today's activity on Home for totals, coverage and seven-day history. A dash means unavailable; partial coverage may omit activity. Comparisons need at least three eligible prior days through a shared time of day.
+Home shows today's Restricted sessions and time spent in Restricted apps. Tap them for the last seven days. Nothing else is measured, and no usage or notification permission is needed.
 
 ## Get started
 
@@ -41,7 +41,7 @@ adb devices
 .\scripts\setup-device.ps1
 ```
 
-Connect exactly one authorized phone. Setup records a private display recovery baseline, installs the APK, grants `WRITE_SECURE_SETTINGS` and opens setup. On the phone, allow restricted settings if Android requests it, enable the accessibility service, and choose Less Often as Home. Usage and Notification Access are optional. Read the full guide before making it your daily launcher.
+Connect exactly one authorized phone. Setup records a private display recovery baseline, installs the APK, grants `WRITE_SECURE_SETTINGS` and opens setup. On the phone, allow restricted settings if Android requests it, enable the accessibility service, and choose Less Often as Home. Read the full guide before making it your daily launcher.
 
 **For a second phone, use its own baseline file** (for example `-Baseline .\artifacts\brother-display-baseline.private.json`). Never restore one phone's baseline onto another. The script preserves existing files, so choose a fresh path for each phone.
 
@@ -69,7 +69,7 @@ Output: `app/build/outputs/apk/debug/app-debug.apk`. Toolchain: Gradle 9.5.0 wit
 - [Architecture](docs/architecture.md)
 - [Manual acceptance checklist](docs/acceptance.md)
 - [Validation history](docs/validation.md)
-- [0.3 specification](launcher-v0.3-spec.md), with the closed [MVP](launcher-mvp-spec.md) and [0.2](launcher-v0.2-spec.md) specifications
+- [0.3.1 specification](launcher-v0.3.1-spec.md) and the [0.3](launcher-v0.3-spec.md) it builds on, with the closed [MVP](launcher-mvp-spec.md) and [0.2](launcher-v0.2-spec.md) specifications
 - [Open-source release checklist](docs/releasing.md)
 
 The separate `probe` module and device instrumentation are development tools, excluded from the launcher APK. Device test scripts deliberately require the validated Pixel 6a / API 37 and drive the phone; see the acceptance guide before running them.

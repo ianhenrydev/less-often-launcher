@@ -1,6 +1,6 @@
 # Less Often — Timed wait and shared sessions
 
-**Status:** Candidate, December 27, 2026. Not yet accepted. See [validation evidence](docs/validation.md).
+**Status:** Built December 27, 2026, then changed by [0.3.1](launcher-v0.3.1-spec.md): the wait no longer grows, and usage tracking is reduced. See [validation evidence](docs/validation.md).
 
 **Planned release:** 0.3.0.
 

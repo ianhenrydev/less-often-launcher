@@ -22,6 +22,7 @@ class GateService : AccessibilityService() {
     private var gate: GateView? = null
     private var pill: SessionPill? = null
     private var attempt: Attempt? = null
+    private var begun = false
     private var observed: String? = null
     private var interrupted = true
     private var windowsUnavailable = false
@@ -29,15 +30,22 @@ class GateService : AccessibilityService() {
     private var deviceAvailable = false
     private var displayUncertain = true
     private lateinit var displayContinuity: DisplayContinuity
-    /** From Home: [entry] to open afterwards, or neither for a session alone. External: only [pkg], already underneath. */
-    private data class Attempt(val pkg: String?, val entry: AppEntry?, val onStarted: () -> Unit = {})
+    /**
+     * External: [pkg], already underneath. From Less Often: [entry] to open afterwards, [moving] to unrestrict,
+     * or neither for a session alone.
+     */
+    private data class Attempt(val pkg: String? = null, val entry: AppEntry? = null, val moving: AppEntry? = null, val onDone: () -> Unit = {}) {
+        /** The Home card only opens the screen; a button there starts the wait. */
+        val asksFirst get() = pkg == null && entry == null && moving == null
+    }
     private data class Window(val type: Int, val pkg: String?, val layer: Int, val focused: Boolean, val active: Boolean)
     private val deadline = Runnable { reconcile() }
     private val colorDeadline = Runnable { reconcile() }
     private val countdown = object : Runnable {
         override fun run() {
             val view = gate ?: return
-            view.showWait(state.sessions.status().waitRemaining)
+            val status = state.sessions.status(attempt?.moving?.packageName)
+            view.showWait(status.waitRemaining, begun, if (status.waitStarted) "Resume wait" else "Start ${state.policy.rules.waitMillis / 60_000}-minute wait")
             handler.postDelayed(this, 200)
         }
     }
@@ -47,7 +55,7 @@ class GateService : AccessibilityService() {
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_SCREEN_OFF) {
-                cancel(); hidePill(); observed = null; displayContinuity.reset(); handler.removeCallbacks(colorDeadline); restore()
+                cancel(); hidePill(); runCatching { state.usage.observe(false) }; observed = null; displayContinuity.reset(); handler.removeCallbacks(colorDeadline); restore()
             }
             else handler.post { reconcile() }
         }
@@ -107,6 +115,7 @@ class GateService : AccessibilityService() {
     private fun reconcile() {
         if (current !== this) return
         var restrictedDisplay = false
+        var inUse = false
         try {
             observed = readForeground()
             if (windowsUnavailable) {
@@ -147,8 +156,8 @@ class GateService : AccessibilityService() {
             }
             if (restricted) {
                 val remaining = state.sessions.remaining()
-                if (remaining == 0L) show(Attempt(pkg, null))
-                else handler.postDelayed(deadline, remaining)
+                if (remaining == 0L) show(Attempt(pkg))
+                else { inUse = true; handler.postDelayed(deadline, remaining) }
             }
         } catch (e: Exception) {
             state.failure = "Enforcement needs attention: ${e.message}"
@@ -158,22 +167,30 @@ class GateService : AccessibilityService() {
         } finally {
             // Metadata gaps between activities keep the pill for as long as they keep grayscale.
             updatePill(restrictedDisplay && !(interrupted && observed != null))
-            observeCoverage()
+            // Statistics must never influence gate or display decisions.
+            runCatching { state.usage.observe(inUse) }
         }
     }
     private fun foregroundFor(target: Attempt) = if (target.entry != null || target.pkg == null) packageName else target.pkg
-    /** Opens the countdown without a target app. [onStarted] runs once the session is saved. */
-    fun requestSession(onStarted: () -> Unit) {
+    /** Opens the countdown without a target app, and waits for a tap to start it. [onDone] runs once the session is saved. */
+    fun requestSession(onDone: () -> Unit) {
         try {
             if (state.capabilityProblem() != null) { openSetup(); return }
-            if (state.sessions.remaining() > 0) onStarted() else { cancel(); show(Attempt(null, null, onStarted)) }
+            if (state.sessions.remaining() > 0) onDone() else { cancel(); show(Attempt(onDone = onDone)) }
+        } catch (e: Exception) { state.failure = e.message; openSetup() }
+    }
+    /** Every app has its own wait, even during a session. */
+    fun requestUnrestrict(entry: AppEntry) {
+        try {
+            if (state.capabilityProblem() != null) { openSetup(); return }
+            cancel(); show(Attempt(moving = entry))
         } catch (e: Exception) { state.failure = e.message; openSetup() }
     }
     fun requestLaunch(entry: AppEntry) {
         try {
             if (state.capabilityProblem() != null) { openSetup(); return }
             if (entry.bucket != Bucket.Restricted || state.sessions.remaining() > 0) state.catalog.launch(entry)
-            else { cancel(); show(Attempt(entry.packageName, entry)) }
+            else { cancel(); show(Attempt(entry = entry)) }
         } catch (e: Exception) { state.failure = e.message; openSetup() }
     }
     fun onHomeRequested() {
@@ -183,10 +200,19 @@ class GateService : AccessibilityService() {
     private fun show(target: Attempt) {
         if (attempt != null) return
         val quote = state.quotes.next() // Persist selection even if attachment fails or is canceled.
-        val label = if (target.pkg == null) "Restricted session" else target.entry?.label ?: state.catalog.entries.firstOrNull { it.packageName == target.pkg }?.label ?: target.pkg
-        val sessionCount = runCatching { if (state.sessions.countReliableToday()) state.sessions.openedToday() else null }.getOrNull()
-        val view = GateView(this, label, quote, sessionCount, state.policy.rules.sessionMillis, { complete() }, { goHome() })
-        val iconEntry = target.entry ?: state.catalog.entries.firstOrNull { it.packageName == target.pkg }
+        val painting = state.paintings.next()
+        val iconEntry = target.entry ?: target.moving ?: state.catalog.entries.firstOrNull { it.packageName == target.pkg }
+        val label = iconEntry?.label ?: target.pkg ?: "Restricted session"
+        val started = state.usage.sessions(java.time.LocalDate.now())
+        val view = if (target.moving != null) GateView(this, label, "Move to Secondary, where it opens without waiting", quote, painting,
+            "Move $label to Secondary", "Cancel", { begin() }, { complete() }, { cancel() })
+        else GateView(this, label, "One session opens every Restricted app" + if (started > 0) "\n$started ${if (started == 1) "session" else "sessions"} started today" else "",
+            quote, painting, "Start ${state.policy.rules.sessionMillis / 60_000}-minute session", "Go Home", { begin() }, { complete() }, { goHome() })
+        val leave: () -> Unit = { if (target.moving != null) cancel() else goHome() }
+        iconLoader.execute {
+            val art = runCatching { assets.open("art/${painting.id}.webp").use { android.graphics.BitmapFactory.decodeStream(it) } }.getOrNull()
+            handler.post { if (gate === view) view.setPainting(art) }
+        }
         if (iconEntry != null) iconLoader.execute {
             val icon = state.catalog.icon(iconEntry, true)
             handler.post { if (gate === view) view.setAppIcon(icon) }
@@ -194,7 +220,7 @@ class GateService : AccessibilityService() {
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON, PixelFormat.OPAQUE
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.OPAQUE
         ).apply {
             title = "Less Often countdown"
             setFitInsetsTypes(0) // Cover app pixels behind transparent bars; system bars stay above us.
@@ -202,14 +228,24 @@ class GateService : AccessibilityService() {
             gravity = Gravity.TOP or Gravity.START
         }
         attempt = target; gate = view
-        observeCoverage()
         try {
             wm.addView(view, params)
-            view.findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { goHome() }
+            view.findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { leave() }
             view.requestFocus()
-            state.sessions.openCountdown()
+            // A finished wait needs no second start.
+            if (!target.asksFirst || state.sessions.status().waitRemaining == 0L) {
+                state.sessions.openCountdown(target.moving?.packageName); begun = true
+            }
             countdown.run()
         } catch (e: Exception) { cancel(); throw e }
+    }
+    private fun begin() {
+        val target = attempt ?: return
+        val view = gate ?: return
+        try {
+            state.sessions.openCountdown(target.moving?.packageName); begun = true
+            handler.removeCallbacks(countdown); countdown.run()
+        } catch (e: Exception) { view.showError("Still locked: ${e.message}"); state.failure = e.message }
     }
     private fun complete() {
         val target = attempt ?: return
@@ -217,25 +253,26 @@ class GateService : AccessibilityService() {
         try {
             val pkg = readForeground()
             if (interrupted || pkg != foregroundFor(target)) { cancel(); return }
-            state.sessions.start() // Durable commit precedes overlay removal and target launch.
+            // Durable commit precedes overlay removal and target launch.
+            if (target.moving != null) { state.sessions.finishMove(target.moving.packageName); state.catalog.refresh() }
+            else state.sessions.start()
             cancel()
             if (target.entry != null) state.catalog.launch(target.entry)
-            target.onStarted()
+            target.onDone()
             // For external entry, only remove the overlay: preserve the existing task and exact destination.
             handler.post { reconcile() }
-        } catch (e: Exception) { view.showError("Access remains locked: ${e.message}"); state.failure = e.message }
+        } catch (e: Exception) { view.showError("Still locked: ${e.message}"); state.failure = e.message }
     }
     private fun goHome() { cancel(); performGlobalAction(GLOBAL_ACTION_HOME) }
     private fun cancel() {
         val old = gate
-        gate = null; attempt = null
+        gate = null; attempt = null; begun = false
         handler.removeCallbacks(countdown)
         if (old != null) {
             // A failed save loses this visit's progress; it can never shorten the wait.
             runCatching { state.sessions.pauseCountdown() }
             runCatching { wm.removeViewImmediate(old) }
         }
-        observeCoverage()
     }
     private fun updatePill(allowed: Boolean) {
         // The timer is informational: a failure here must not affect gating or display recovery.
@@ -263,10 +300,6 @@ class GateService : AccessibilityService() {
         pill = null
         runCatching { wm.removeViewImmediate(old) }
     }
-    private fun observeCoverage() {
-        // Statistics must never influence gate or display decisions.
-        runCatching { state.gateCoverage.observe(current === this && deviceAvailable && !interrupted && gate == null) }
-    }
     private fun restore() {
         if (state.display.active()) {
             val previousFailure = state.failure
@@ -281,7 +314,7 @@ class GateService : AccessibilityService() {
     override fun onDestroy() { shutdown(); super.onDestroy() }
     private fun shutdown() {
         if (current !== this) return
-        current = null; handler.removeCallbacksAndMessages(null); cancel(); hidePill(); restore()
+        current = null; handler.removeCallbacksAndMessages(null); cancel(); hidePill(); runCatching { state.usage.observe(false) }; restore()
         runCatching { unregisterReceiver(screenReceiver) }
         contentResolver.unregisterContentObserver(colorObserver)
     }
